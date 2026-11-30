@@ -30,11 +30,19 @@ def evidence_root(args):
 
 def archive(root, artifacts):
     catalog = [write_artifact(root, name, value) for name, value in artifacts.items()]
-    return write_artifact(root, "evidence-index.json", catalog)["reference"]
+    reference = write_artifact(root, "evidence-index.json", catalog)["reference"]
+    return reference, {entry["name"]: root / entry["reference"] for entry in catalog}
+
+
+def read_signal_records(path):
+    path = Path(path)
+    if path.name == "signal-records.json":
+        return read_json(path, 32_000_000)
+    return json.loads(read_artifact(path.parent, path.name))
 
 
 def prepare_brief(args, context, records):
-    reference = archive(
+    reference, paths = archive(
         evidence_root(args),
         {
             "prepared-cards.json": context,
@@ -42,7 +50,7 @@ def prepare_brief(args, context, records):
             "laminar-inventory.json": read_json(Path(args.inventory_path), 32_000_000),
         },
     )
-    return (
+    brief = (
         f"<!-- automation-improvement-triage: {args.triage_week}/{args.run_id} -->\n\n"
         f"## Findings\n\nPrepared {len(records)} findings across {len(context['automations'])} automations. "
         f"Unresolved attribution: {context['unresolved_attribution_events']} findings.\n\n"
@@ -52,12 +60,13 @@ def prepare_brief(args, context, records):
         + block("triage-epic", "")
         + f"\n\n## Evidence\n\nAuthorized workers can read the private preparation catalog `{reference}` with `read_issue_artifact`."
     )
+    return brief, paths["signal-records.json"]
 
 
 def rank(args, context, records, schema):
     from openhands.sdk import Conversation
 
-    brief = prepare_brief(args, context, records)
+    brief, records_path = prepare_brief(args, context, records)
     evidence_dir = evidence_root(args)
     root = args.output / "triage-agent"
     root.mkdir(mode=0o700)
@@ -82,7 +91,7 @@ def rank(args, context, records, schema):
             "repository": args.repository,
             "issue_evidence_dir": str(evidence_dir),
             "inventory_path": str(Path(args.inventory_path).resolve()),
-            "signal_records_path": str((root / "signal-records.json").resolve()),
+            "signal_records_path": str(records_path.resolve()),
             "triage_references_path": str(
                 (args.output / "triage-references.json").resolve()
             ),
@@ -92,29 +101,15 @@ def rank(args, context, records, schema):
         },
     )
     write_json(root / "output-schema.json", schema)
-    write_json(root / "signal-records.json", records)
     output = root / "result.json"
-    cli = f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} evidence --context {shlex.quote(str(private))}"
+    command = [sys.executable, str(Path(__file__).resolve())]
+    cli = shlex.join([*command, "evidence", "--context", str(private)])
+    check_command = shlex.join([*command, "validate", "--context", str(private)])
     isolation = (
         "This is isolated quality validation. Only match topic issues from the supplied existing-work inventory. Do not search for or cite other repairs. "
         if getattr(args, "isolated_validation", False)
         else ""
     )
-    check = (
-        "import sys; sys.path.insert(0, "
-        + repr(str(Path(__file__).resolve().parent))
-        + "); from common import read_json; from triage import validate; "
-        + "validate(read_json("
-        + repr(str(output))
-        + "), read_json("
-        + repr(str(root / "signal-records.json"))
-        + "), read_json("
-        + repr(str(args.output / "triage-references.json"))
-        + "), "
-        + str(args.limit)
-        + "); print('Valid triage result')"
-    )
-    check_command = shlex.quote(sys.executable) + " -c " + shlex.quote(check)
     prompt = (
         f"You are the OpenHands discovery agent using {profile['model']}. "
         f'Start with the private brief: {cli} --tool read_issue --arguments \'{{"section":"all","offset":0}}\'. '
@@ -203,12 +198,16 @@ def rank(args, context, records, schema):
                 artifacts["triage-agent/completions/" + path.name] = read_json(
                     path, 32_000_000
                 )
-            reference = archive(evidence_dir, artifacts)
+            reference, _ = archive(evidence_dir, artifacts)
         finally:
             if conversation is not None:
                 conversation.close()
     brief += f"\n\n## Attempts and decisions\n\nPrivate ranking receipt: `{reference}`."
-    return result, measurement, brief
+    return result, {
+        "measurement": measurement,
+        "brief_body": brief,
+        "records_path": str(records_path),
+    }
 
 
 def read_preparation(context, name, arguments):
@@ -257,10 +256,8 @@ def evidence(path, name, arguments, automation_id=None, finding_id=None):
         if finding_id is None and automation_id not in value["automation_ids"]:
             raise ValueError("Select an automation from the prepared inventory")
         inventory = read_json(Path(value["inventory_path"]), 32_000_000)
-        if finding_id is not None and value.get("signal_records_path"):
-            inventory["events"] = read_json(
-                Path(value["signal_records_path"]), 32_000_000
-            )
+        if finding_id is not None:
+            inventory["events"] = read_signal_records(value["signal_records_path"])
         reader = EvidenceReader(
             Laminar(SimpleNamespace(max_response_bytes=8_000_000)),
             automation_id,
@@ -274,17 +271,32 @@ def evidence(path, name, arguments, automation_id=None, finding_id=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["evidence"])
-    parser.add_argument("--context", type=Path, required=True)
-    parser.add_argument("--automation-id")
-    parser.add_argument("--finding-id")
-    parser.add_argument("--tool", required=True)
-    parser.add_argument("--arguments", required=True)
+    commands = parser.add_subparsers(dest="operation", required=True)
+    lookup = commands.add_parser("evidence")
+    check = commands.add_parser("validate")
+    for subcommand in (lookup, check):
+        subcommand.add_argument("--context", type=Path, required=True)
+    lookup.add_argument("--automation-id")
+    lookup.add_argument("--finding-id")
+    lookup.add_argument("--tool", required=True)
+    lookup.add_argument("--arguments", required=True)
     options = parser.parse_args()
-    evidence(
-        options.context,
-        options.tool,
-        json.loads(options.arguments),
-        options.automation_id,
-        options.finding_id,
-    )
+    if options.operation == "validate":
+        from triage import validate
+
+        context = read_json(options.context, 32_000_000)
+        validate(
+            read_json(options.context.with_name("result.json")),
+            read_signal_records(context["signal_records_path"]),
+            read_json(Path(context["triage_references_path"]), 32_000_000),
+            context["representative_limit"],
+        )
+        print("Valid triage result")
+    else:
+        evidence(
+            options.context,
+            options.tool,
+            json.loads(options.arguments),
+            options.automation_id,
+            options.finding_id,
+        )

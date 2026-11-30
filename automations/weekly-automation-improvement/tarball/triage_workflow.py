@@ -31,7 +31,7 @@ from sources import github_auth
 from topic_issue import TopicIssue
 from tracked_work import comment
 from triage import triage
-from triage_agent import evidence_root
+from triage_agent import evidence_root, read_signal_records
 from workflow_runtime import main as workflow_main, run as run_workflow
 
 
@@ -230,6 +230,7 @@ def reconcile(config, plan, state, state_path, scope, eligible, labels):
     repository = config["repository"]
     output = Path(plan["output"])
     context = plan["context"]
+    records = read_signal_records(context["records_path"])
     issue = TopicIssue.ensure_brief(
         repository,
         output / "summary",
@@ -239,7 +240,6 @@ def reconcile(config, plan, state, state_path, scope, eligible, labels):
     weekly_url = issue.value["html_url"]
     context["triage_issue"] = {"url": weekly_url}
     state.setdefault("latest_summary", {})[scope] = weekly_url
-    records = read_json(Path(context["records_path"]), 32_000_000)
     targets = {target["url"]: target for target in plan["targets"]}
     policy = resolve(config)
     for update in plan["updates"]:
@@ -382,15 +382,13 @@ def run_locked(config, state_dir, *, dry_run, limit, budget):
             ]
             plan = triage(args, records, existing, previous)
             if not dry_run:
-                records_path = output / "signal-records.json"
-                write_json(records_path, redact(records))
                 plan.update(
                     week=week,
                     output=str(output),
                     context={
                         "state_dir": str(state_dir),
                         "inventory_path": str(inventory_path),
-                        "records_path": str(records_path),
+                        "records_path": plan.pop("records_path"),
                         "triage_evidence_dir": str(evidence_root(args)),
                     },
                 )

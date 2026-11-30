@@ -1,5 +1,8 @@
 import json
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +49,11 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
         reference = next(
             row["reference"] for row in index if row["name"] == "signal-records.json"
         )
+        snapshot = read_json(context)
+        assert (
+            Path(snapshot["signal_records_path"])
+            == Path(snapshot["issue_evidence_dir"]) / reference
+        )
         triage_agent.evidence(
             context, "read_issue_artifact", {"reference": reference, "offset": 0}
         )
@@ -60,6 +68,19 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
                 }
             )
         )
+        check = subprocess.run(
+            [
+                sys.executable,
+                triage_agent.__file__,
+                "validate",
+                "--context",
+                str(context),
+            ],
+            text=True,
+            capture_output=True,
+        )
+        assert check.returncode == 0, check.stderr
+        assert check.stdout.strip() == "Valid triage result"
         captured["instance"].state.execution_status.value = status
 
     captured = install_sdk(monkeypatch, execute)
@@ -88,6 +109,12 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
         assert plan["updates"][0]["topic"]["priority"] == 1
         assert "Private ranking receipt" in plan["brief_body"]
         assert "PRIVATE ORIGINAL OBSERVATION" not in plan["brief_body"]
+        assert (
+            plan["records_path"]
+            == read_json(output / "triage-agent" / "context.json")[
+                "signal_records_path"
+            ]
+        )
     assert args.budget.cost == 0.12
     assert captured["llm"]["model"] == "openai/gpt-6-luna"
     assert captured["instance"].max_budget_per_run == 2
@@ -102,12 +129,13 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
     assert measurement["role"] == "triage"
     context = read_json(output / "triage-agent" / "context.json")
     assert "Prepared 2 findings across 2 automations" in context["issue"]["body"]
+    assert not list(output.rglob("signal-records.json"))
 
 
 def test_private_catalog_is_complete_paged_and_scoped(tmp_path):
     root = tmp_path / "private"
     content = "Observation. " * 2200
-    catalog = triage_agent.archive(
+    catalog, _ = triage_agent.archive(
         root, {"trace.json": {"content": content, "api_key": "private-key"}}
     )
     reference = json.loads(read_artifact(root, catalog))[0]["reference"]

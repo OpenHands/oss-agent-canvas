@@ -18,7 +18,7 @@ flowchart TD
     saved -->|Yes, publishing run| ready(["Continue to publication"])
     saved -->|No| eligible{"Any eligible findings?"}
     eligible -->|No| mode{"Dry run?"}
-    eligible -->|Yes| cards["Pin source for issue guidance<br/>and index eligible findings"]
+    eligible -->|Yes| cards["Pin source for issue guidance<br/>and save the selected Signal records"]
     cards --> rank["OpenHands ranks P0–P3<br/>and identifies recurrences"]
     rank --> check{"Plan valid?"}
     check -->|No| rejected(["Fail run, leave findings pending"])
@@ -58,6 +58,9 @@ agent can use scoped reads to check the original evidence.
 
 Source revisions are pinned only when the agent ranks a new batch. The agent
 reads the private preparation brief and evidence directly from the worker.
+Ranking, validation, and publication use the same archived set of selected
+Signal records. The reader verifies the archive hash and saved plans continue
+using their recorded evidence paths.
 The validated plan is persisted before the worker writes to GitHub. A stable
 topic marker and recurrence receipts let it resume partial batches. GitHub
 holds the issue body and maintainer-controlled priority. Private worker state

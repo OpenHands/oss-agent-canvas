@@ -6,7 +6,7 @@ from collections import Counter
 from backlog import BRIEF_FIELDS, issue_guides, safe_brief, safe_title
 from common import encode, timestamp, topic_id, write_json
 from attribution import automation_ids, candidates, conversation_ids, unit
-from triage_agent import rank
+from triage_agent import rank, read_signal_records
 from epic import is_index
 from laminar import object_value
 from tracked_work import matching
@@ -454,10 +454,10 @@ def triage(args, records, existing, previous=()):
         topic_namespace=args.topic_namespace,
     )
     write_json(args.output / "triage-references.json", references)
-    result, measurement, brief = rank(
-        args, context, prepared_records, plan_schema(args.limit)
+    result, ranked = rank(args, context, prepared_records, plan_schema(args.limit))
+    topics = validate(
+        result, read_signal_records(ranked["records_path"]), references, args.limit
     )
-    topics = validate(result, records, references, args.limit)
     updates = [
         {
             "topic": topic,
@@ -467,11 +467,9 @@ def triage(args, records, existing, previous=()):
         for topic in topics
     ]
     targets = {url for update in updates for url in update["existing_work_urls"]}
-    plan = {
+    plan = ranked | {
         "updates": updates,
         "targets": [item for item in existing if item["url"] in targets],
-        "brief_body": brief,
-        "measurement": measurement,
     }
     write_json(
         args.output / "triage-result.json",

@@ -3,6 +3,7 @@ import uuid
 
 import pytest
 
+from common import write_artifact
 from test_support import arguments
 from test_weekly import record, inventory
 from events import collect_events
@@ -74,14 +75,18 @@ def test_luna_agent_returns_a_globally_sorted_scoped_plan(tmp_path, monkeypatch)
     def agent(args, context, prepared, schema):
         calls.append(context)
         assert len(context["automations"]) == 2 and len(prepared) == 2
+        evidence = write_artifact(tmp_path, "signal-records.json", prepared)
         return (
             {
                 "topics": [topic("e1", "minor", 3), topic("e2", "urgent", 0)],
                 "recurrences": [],
                 "no_action_reason": "",
             },
-            {"backend": "openhands-sdk"},
-            brief,
+            {
+                "measurement": {"backend": "openhands-sdk"},
+                "brief_body": brief,
+                "records_path": str(tmp_path / evidence["reference"]),
+            },
         )
 
     monkeypatch.setattr(triage, "rank", agent)
