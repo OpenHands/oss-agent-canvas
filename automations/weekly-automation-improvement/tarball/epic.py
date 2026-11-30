@@ -23,12 +23,15 @@ def is_index(body):
     return body.lstrip().startswith((EPIC, WEEKLY))
 
 
-def open_issues(config, scope, state, recent):
+def open_issues(config, scope, state, weekly_url):
     home = config["repository"]
     policy = resolve(config)
-    known = set()
+    known, recent = set(), set()
     for event in state.get("events", {}).values():
-        known.update(event.get("existing_work_urls", []))
+        links = event.get("existing_work_urls", [])
+        known.update(links)
+        if weekly_url and event.get("summary_url") == weekly_url:
+            recent.update(links)
     for attempt in state.get("topic_weeks", {}).values():
         known.add(attempt["topic"].get("issue_url") or "")
         known.update(resource["url"] for resource in attempt.get("resources", []))
@@ -55,15 +58,15 @@ def open_issues(config, scope, state, recent):
             except Exception:
                 unverified.append(repo)
                 continue
-        rows = github_pages(f"repos/{repo}/issues?state=open&per_page=100", command)
-        listed = {row["html_url"].casefold() for row in rows}
-        # GitHub issue lists can lag a confirmed create.
-        for url, number in recent_by_repo.get(key, {}).items():
-            if url not in listed:
-                rows.append(
-                    json.loads(command(["gh", "api", f"repos/{repo}/issues/{number}"]))
-                )
-        for row in rows:
+        current = {
+            url: json.loads(command(["gh", "api", f"repos/{repo}/issues/{number}"]))
+            for url, number in recent_by_repo.get(key, {}).items()
+        }
+        for row in github_pages(
+            f"repos/{repo}/issues?state=open&per_page=100", command
+        ):
+            current.setdefault(row["html_url"].casefold(), row)
+        for row in current.values():
             item = work_item(row, repo)
             match = ISSUE_URL.fullmatch(item["url"])
             if (
@@ -96,11 +99,11 @@ def issue_line(item):
     return rank, f"- [{item['repository']}#{number}]({item['url']}) {title}{suffix}"
 
 
-def refresh(config, state_dir, state, output, weekly_url=None, *, recent=()):
+def refresh(config, state_dir, state, output, weekly_url=None):
     home = config["repository"]
     try:
         scope = namespace(config, state_dir)
-        issues, unverified = open_issues(config, scope, state, recent)
+        issues, unverified = open_issues(config, scope, state, weekly_url)
         items = "\n".join(line for _, line in sorted(map(issue_line, issues)))
         items = items or "There are no open improvement issues."
         latest = ISSUE_URL.fullmatch(weekly_url or "")

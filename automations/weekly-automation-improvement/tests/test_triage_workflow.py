@@ -12,7 +12,7 @@ import triage_workflow
 import workflow_runtime
 from common import read_json, replace_json
 from test_topic_issue import GitHub
-from test_triage import topic
+from test_triage import recurrence, topic
 from test_weekly import SIGNAL, inventory, record
 
 
@@ -45,11 +45,17 @@ def discovery(tmp_path, monkeypatch):
     def rank(args, context, records, schema):
         ranked.append((args.limit, records))
         args.budget.record(0.1)
-        return (
-            {"topics": [topic("e1")], "no_action_reason": ""},
-            {},
-            triage_agent.prepare_issue(args, context, records),
-        )
+        matches = [
+            item["url"]
+            for item in context["existing_work"]
+            if backlog.TOPIC in item["labels"]
+        ]
+        plan = {
+            "topics": [] if matches else [topic("e1")],
+            "recurrences": [recurrence("e1", matches)] if matches else [],
+            "no_action_reason": "",
+        }
+        return plan, {}, triage_agent.prepare_issue(args, context, records)
 
     monkeypatch.setattr(triage, "rank", rank)
     return config, github, ranked
@@ -175,3 +181,23 @@ def test_epic_includes_confirmed_issue_when_the_list_lags(discovery, monkeypatch
     assert report["status"] == "published"
     assert report["epic"]["open_issues"] == 1
     assert github.issues[1]["html_url"] in github.issues[2]["body"]
+
+
+def test_epic_uses_current_issue_state_over_the_list(discovery, monkeypatch):
+    config, github, _ = discovery
+    result = triage_workflow.run(config)
+    assert result["epic"]["open_issues"] == 1
+    _, issue, hub = github.issues
+    stale = issue | {"state": "open"}
+    issue["state"] = "closed"
+    pages = epic.github_pages
+
+    def listings(endpoint, *args):
+        rows = pages(endpoint, *args)
+        return [*rows, stale] if "state=open" in endpoint else rows
+
+    monkeypatch.setattr(epic, "github_pages", listings)
+    replay = triage_workflow.run(config)
+    assert replay["status"] == "no_unhandled_findings"
+    assert replay["epic"]["open_issues"] == 0
+    assert issue["html_url"] not in hub["body"]

@@ -32,7 +32,6 @@ def topic(reference, key="publication-payload", priority=2):
         "priority": priority,
         "reason": "Repeated supported workflow defect",
         "representative_event_refs": [reference],
-        "existing_work_urls": [],
         "brief": {
             "problem": "The workflow can accept an incomplete publication.",
             "example": "A blank comment was treated as a successful result.",
@@ -40,6 +39,12 @@ def topic(reference, key="publication-payload", priority=2):
             "validation": "Check an empty submission and a normal submission.",
         },
     }
+
+
+def recurrence(reference, urls, key="publication-payload", priority=2):
+    value = topic(reference, key, priority)
+    del value["brief"]
+    return value | {"existing_work_urls": urls}
 
 
 def test_global_preparation_retains_examples_full_records_and_prior_outcomes():
@@ -74,6 +79,7 @@ def test_luna_agent_returns_a_globally_sorted_scoped_plan(tmp_path, monkeypatch)
         return (
             {
                 "topics": [topic("e1", "minor", 3), topic("e2", "urgent", 0)],
+                "recurrences": [],
                 "no_action_reason": "",
             },
             {"backend": "openhands-sdk"},
@@ -122,7 +128,7 @@ def test_selection_rejects_invalid_references_and_priority(bad):
     ]
     _, references, _ = triage.prepare(records, [], [])
     plan = topic("e1")
-    result = {"topics": [plan], "no_action_reason": ""}
+    result = {"topics": [plan], "recurrences": [], "no_action_reason": ""}
     if bad == "foreign_event":
         plan["representative_event_refs"] = ["e999"]
     elif bad == "duplicate_conversation":
@@ -147,6 +153,7 @@ def test_mixed_groups_split_and_different_groups_merge_without_count_quota():
     split = triage.validate(
         {
             "topics": [topic("e" + str(i), "issue-" + str(i)) for i in range(1, 6)],
+            "recurrences": [],
             "no_action_reason": "",
         },
         records,
@@ -159,7 +166,10 @@ def test_mixed_groups_split_and_different_groups_merge_without_count_quota():
     merged = topic("e1")
     merged["representative_event_refs"] = ["e1", "e2"]
     plans = triage.validate(
-        {"topics": [merged], "no_action_reason": ""}, records, refs, 3
+        {"topics": [merged], "recurrences": [], "no_action_reason": ""},
+        records,
+        refs,
+        3,
     )
     assert len(plans[0]["group_ids"]) == 2
 
@@ -172,6 +182,7 @@ def test_different_topics_can_use_different_events_from_one_conversation():
             triage.validate(
                 {
                     "topics": [topic("e1", "first"), topic("e2", "second")],
+                    "recurrences": [],
                     "no_action_reason": "",
                 },
                 rows,
@@ -185,7 +196,12 @@ def test_different_topics_can_use_different_events_from_one_conversation():
 
 def test_empty_plan_requires_a_reason():
     with pytest.raises(ValueError, match="explain"):
-        triage.validate({"topics": [], "no_action_reason": ""}, [], {"events": {}}, 3)
+        triage.validate(
+            {"topics": [], "recurrences": [], "no_action_reason": ""},
+            [],
+            {"events": {}},
+            3,
+        )
 
 
 def test_summary_collection_covers_all_events_without_loading_trajectories(tmp_path):
@@ -251,14 +267,17 @@ def test_shared_root_cause_can_span_automations_with_one_stable_topic_id():
     _, refs, _ = triage.prepare(rows, [], [])
     plan = topic("e1")
     plan["representative_event_refs"] = ["e1", "e2"]
-    result = triage.validate({"topics": [plan], "no_action_reason": ""}, rows, refs, 3)[
-        0
-    ]
+    result = triage.validate(
+        {"topics": [plan], "recurrences": [], "no_action_reason": ""}, rows, refs, 3
+    )[0]
     assert result["automation_ids"] == sorted(
         {r["owner"]["automation_id"] for r in rows}
     )
     _, refs, _ = triage.prepare(rows[1:], [], [])
     single = triage.validate(
-        {"topics": [topic("e1")], "no_action_reason": ""}, rows[1:], refs, 3
+        {"topics": [topic("e1")], "recurrences": [], "no_action_reason": ""},
+        rows[1:],
+        refs,
+        3,
     )[0]
     assert single["id"] == result["id"]

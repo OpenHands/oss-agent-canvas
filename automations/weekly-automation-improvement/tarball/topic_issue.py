@@ -4,7 +4,6 @@ import re
 
 from common import redact, replace_json, write_json
 from github_io import IMPROVEMENT_LABEL, command, github_pages, label_names
-from raw_evidence import schema, PAGE
 
 SECTIONS = (
     "Problem and impact",
@@ -281,36 +280,11 @@ class TopicIssue:
 class IssueReader:
     def __init__(self, reader, issue, output):
         self.reader, self.issue, self.output, self.calls = reader, issue, output, 0
-        self.schemas = [
-            *reader.schemas,
-            schema(
-                "read_issue",
-                "Read a named section of the central repair issue and discover prior attempt catalogs",
-                {
-                    "section": {"type": "string", "enum": ["all", *READ_SECTIONS]},
-                    "offset": PAGE,
-                },
-                ["section", "offset"],
-            ),
-            schema(
-                "read_issue_comment",
-                "Read a catalog or discussion belonging to the central repair issue",
-                {"comment_id": {"type": "integer", "minimum": 1}, "offset": PAGE},
-                ["comment_id", "offset"],
-            ),
-            schema(
-                "read_issue_artifact",
-                "Read the complete private task, source, attempted patch, replay prompt, tool events or outcome referenced by an issue catalog",
-                {
-                    "reference": {"type": "string", "pattern": "^[a-f0-9]{64}\\.json$"},
-                    "offset": PAGE,
-                },
-                ["reference", "offset"],
-            ),
-        ]
 
     def execute(self, name, arguments):
         if name not in ("read_issue", "read_issue_comment", "read_issue_artifact"):
+            if self.reader is None:
+                raise ValueError("Unsupported evidence request")
             return self.reader.execute(name, arguments)
         field = {
             "read_issue": "section",

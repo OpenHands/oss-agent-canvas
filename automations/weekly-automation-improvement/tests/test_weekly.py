@@ -8,17 +8,23 @@ import workflow_runtime
 
 
 def record(number=1, automation=1, conversation=None):
-    value = frozen()
-    case = value["samples"][0]
-    event = copy.deepcopy(case["flow1_events"][0])
-    event["id"] = str(uuid.UUID(int=100 + number))
-    event["trace_id"] = str(uuid.UUID(int=200 + number))
-    event["run_id"] = str(uuid.UUID(int=300 + number))
-    event["severity"] = 1
-    event["leaf_clusters"] = []
-    payload = json.loads(event["payload"])
-    payload["signature"] = "same problem"
-    event["payload"] = json.dumps(payload)
+    event = {
+        "id": str(uuid.UUID(int=100 + number)),
+        "trace_id": str(uuid.UUID(int=200 + number)),
+        "run_id": str(uuid.UUID(int=300 + number)),
+        "signal_id": SIGNAL,
+        "signal_version": 1,
+        "severity": 1,
+        "leaf_clusters": [],
+        "payload": json.dumps(
+            {
+                "summary": "Failure hidden",
+                "signature": "same problem",
+                "cause": "workflow",
+                "outcome": "unresolved",
+            }
+        ),
+    }
     owner = {
         "automation_id": str(uuid.UUID(int=400 + automation)),
         "automation_name": "Automation " + str(automation),
@@ -26,7 +32,14 @@ def record(number=1, automation=1, conversation=None):
         "run_id": str(uuid.UUID(int=600 + number)),
         "trace_id": event["trace_id"],
     }
-    run = copy.deepcopy(case["flow1_runs"][0]) | {
+    run = {
+        "signal_id": SIGNAL,
+        "signal_version": 1,
+        "status": "COMPLETED",
+        "updated_at": "2026-10-22T00:00:00Z",
+        "input_tokens": 100,
+        "cache_read_tokens": 0,
+        "output_tokens": 20,
         "event_id": event["id"],
         "trace_id": event["trace_id"],
         "run_id": event["run_id"],
@@ -35,7 +48,7 @@ def record(number=1, automation=1, conversation=None):
         "event": event,
         "owner": owner,
         "run": run,
-        "definition": value["flow1_signal"],
+        "definition": frozen()["flow1_signal"],
     }
 
 
@@ -43,7 +56,6 @@ def inventory(records):
     value = frozen()
     value.update(
         events=copy.deepcopy(records),
-        samples=[],
         latest_runs=[item["run"] for item in records],
         signal_run_summary={"attempts": len(records)},
         collection_errors=[],

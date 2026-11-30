@@ -130,11 +130,11 @@ def rank(args, context, records, schema):
         "Follow applicable title and form requirements. Use brief.submission for extra headings and text, and brief.labels for exact existing labels requested by the guide. If safe information is missing, leave the finding pending. "
         "Group recurring findings by underlying failure mechanism across automations and repositories. Split independent problems within mixed Laminar groups. Distinguish observed impact, hypotheses, recovered interruptions and external blockers. "
         "Retain useful findings with uncertain ownership. Candidate conversations are possible owners. Inspect referenced spans when attribution matters. "
-        "Review existing_work and previous_attempts in the preparation catalog. Reuse stable topic keys and cite GitHub URLs tracking the same underlying problem. Related work with a different scope does not count. Skip index issues. "
+        "Review existing_work and previous_attempts. Return new actions under topics and every supported match to an existing issue or PR under recurrences. For each recurrence cite the existing work URL, stable key when available and the new representative finding references. Return recurrence decisions even if all findings are already tracked. Reserve an empty plan for batches without a supported new topic or recurrence. Skip index issues and work with a different mechanism. "
         "Rank globally by impact, recurrence, confidence and actionability. Priority is P0 critical, P1 high, P2 medium or P3 low. Explain the ranking without assuming population failure rates or confirmed defects. "
         "Select distinct traces and conversations for each topic, and use each event at most once across topics. Read deeper evidence when it could change a decision. Unselected findings remain pending. "
         f"Write {output} matching {root / 'output-schema.json'}. Use short kebab-case keys and exact eN references. "
-        "The title, reason and brief can be published. Use plain prose with a concrete sanitized example, proposed prevention, and observable validation criteria. Keep private quotations, URLs, repository slugs, credentials, UUIDs and worker paths out. "
+        "The title and reason can be published. For new topics, write a public brief with a concrete sanitized example, proposed prevention and observable validation criteria. Keep private quotations, URLs, repository slugs, credentials, UUIDs and worker paths out. "
         f"An empty plan with a reason is valid. Before finishing, check the result with {check_command}. Correct any rejected fields and recheck once. "
         f"Finish by {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + seconds))}."
     )
@@ -234,7 +234,7 @@ def evidence(path, name, arguments, automation_id=None, finding_id=None):
         value.get("issue_comments", []),
         reference["url"] is None,
     )
-    reader = SimpleNamespace(schemas=[])
+    reader = None
     if name not in ("read_issue", "read_issue_comment", "read_issue_artifact"):
         if finding_id is None and automation_id not in value["automation_ids"]:
             raise ValueError("Select an automation from the prepared inventory")

@@ -55,6 +55,7 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
             json.dumps(
                 {
                     "topics": [topic("e1", "one-issue", 1)],
+                    "recurrences": [],
                     "no_action_reason": "",
                 }
             )
@@ -92,6 +93,10 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
     assert captured["instance"].max_budget_per_run == 2
     assert captured["conversation"]["max_iteration_per_run"] == 40
     assert "Start with the private brief" in captured["prompt"]
+    assert (
+        "Return recurrence decisions even if all findings are already tracked"
+        in captured["prompt"]
+    )
     assert captured["closed"]
     measurement = json.loads((output / "triage-agent/measurement.json").read_text())
     assert measurement["role"] == "triage"

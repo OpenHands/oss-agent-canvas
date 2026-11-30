@@ -6,23 +6,6 @@ from attribution import conversation_ids, ownership
 from laminar import META, SESSION
 
 
-def schema(name, description, properties, required):
-    return {
-        "name": name,
-        "description": description,
-        "parameters": {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": False,
-        },
-    }
-
-
-UUID = {"type": "string", "format": "uuid"}
-PAGE = {"type": "integer", "minimum": 0}
-
-
 def population(client, inventory, automation_id):
     automation_ids = {
         str(uuid.UUID(value))
@@ -92,43 +75,12 @@ def population(client, inventory, automation_id):
 
 
 class EvidenceReader:
-    schemas = [
-        schema(
-            "search_runs",
-            "Find previous negative or non-negative Signal runs for this automation",
-            {
-                "classification": {
-                    "type": "string",
-                    "enum": ["negative", "non_negative", "all"],
-                },
-                "offset": PAGE,
-            },
-            ["classification", "offset"],
-        ),
-        schema(
-            "read_trace",
-            "Read full trace fields in pages; request the next offset to inspect omitted data",
-            {
-                "trace_id": UUID,
-                "span_id": UUID,
-                "field": {"type": "string", "enum": ["input", "output"]},
-                "offset": PAGE,
-            },
-            ["trace_id", "span_id", "field", "offset"],
-        ),
-        schema(
-            "list_spans",
-            "List span identities and sizes for a trace before reading raw fields",
-            {"trace_id": UUID, "offset": PAGE},
-            ["trace_id", "offset"],
-        ),
-        schema(
-            "read_signal",
-            "Read the original Signal payload rather than its compact card",
-            {"event_id": UUID, "offset": PAGE},
-            ["event_id", "offset"],
-        ),
-    ]
+    fields = {
+        "search_runs": {"classification", "offset"},
+        "read_trace": {"trace_id", "span_id", "field", "offset"},
+        "list_spans": {"trace_id", "offset"},
+        "read_signal": {"event_id", "offset"},
+    }
 
     def __init__(self, client, automation_id, inventory, output, *, finding_id=None):
         self.client = client
@@ -166,12 +118,7 @@ class EvidenceReader:
         return trace
 
     def execute(self, name, arguments):
-        specification = next(
-            (item for item in self.schemas if item["name"] == name), None
-        )
-        if specification is None or set(arguments) != set(
-            specification["parameters"]["required"]
-        ):
+        if name not in self.fields or set(arguments) != self.fields[name]:
             raise ValueError("Unsupported evidence request")
         offset = arguments["offset"]
         if type(offset) is not int or not 0 <= offset <= 10_000_000:

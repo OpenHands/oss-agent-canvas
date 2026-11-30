@@ -106,28 +106,37 @@ def safe_brief(topic):
         )
     ):
         raise ValueError("Invalid repository issue submission details")
+    safe_title(topic["title"])
     for value in [
-        topic["title"],
         *(brief[field] for field in BRIEF_FIELDS),
         *(section[field] for section in sections for field in ("heading", "text")),
     ]:
-        if (
-            not isinstance(value, str)
-            or not 1 <= len(value.strip()) <= 2000
-            or redact(value) != value
-            or re.search(
-                r"[<>\\`]|https?://|(?:^|[\s(])/?[\w.-]+/[\w./-]+"
-                r"|(?m:^\s*#)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
-                value,
-                re.I,
-            )
-        ):
+        if not safe_text(value):
             raise ValueError(
                 "Topic needs plain-language public text without private references"
             )
-    if "\n" in topic["title"]:
-        raise ValueError("Topic title must be a single line")
     return brief
+
+
+def safe_text(value):
+    return (
+        isinstance(value, str)
+        and 1 <= len(value.strip()) <= 2000
+        and redact(value) == value
+        and not re.search(
+            r"[<>\\`]|https?://|(?:^|[\s(])/?[\w.-]+/[\w./-]+"
+            r"|(?m:^\s*#)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+            value,
+            re.I,
+        )
+    )
+
+
+def safe_title(title):
+    if not safe_text(title) or "\n" in title or "\r" in title:
+        raise ValueError(
+            "Topic title needs one line of public text without private references"
+        )
 
 
 def public_reason(reason):
@@ -211,6 +220,8 @@ def publish(config, context, topic, existing, output, known_labels):
             or current.get("topic", {}).get("id") != topic_id
         ):
             raise ValueError("Private evidence does not belong to this topic")
+        topic = current["topic"] | topic
+        data["topic"] = topic
         if current.get("records_path") == data["records_path"] and current[
             "topic"
         ] == redact(topic):

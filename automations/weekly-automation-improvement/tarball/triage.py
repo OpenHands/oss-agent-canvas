@@ -1,10 +1,9 @@
-import copy
 import hashlib
 import json
 import re
 from collections import Counter
 
-from backlog import BRIEF_FIELDS, issue_guides, safe_brief
+from backlog import BRIEF_FIELDS, issue_guides, safe_brief, safe_title
 from common import encode, timestamp, topic_id, write_json
 from attribution import automation_ids, candidates, conversation_ids, unit
 from triage_agent import rank
@@ -26,33 +25,57 @@ def object_schema(properties):
     }
 
 
-TRIAGE = object_schema(
-    {
-        "topics": {
+TOPIC_FIELDS = {
+    "key": {
+        "type": "string",
+        "maxLength": 40,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    },
+    "title": TEXT,
+    "representative_event_refs": {"type": "array", "items": TEXT, "minItems": 1},
+    "reason": TEXT,
+    "priority": {"type": "integer", "minimum": 0, "maximum": 3},
+}
+BRIEF = object_schema(
+    dict.fromkeys(BRIEF_FIELDS, TEXT)
+    | {
+        "submission": {
             "type": "array",
-            "items": object_schema(
-                {
-                    "key": {
-                        "type": "string",
-                        "maxLength": 40,
-                        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-                    },
-                    "title": TEXT,
-                    "representative_event_refs": {
-                        "type": "array",
-                        "items": TEXT,
-                        "minItems": 1,
-                        "maxItems": 3,
-                    },
-                    "reason": TEXT,
-                    "priority": {"type": "integer", "minimum": 0, "maximum": 3},
-                    "existing_work_urls": {"type": "array", "items": TEXT},
-                }
-            ),
+            "items": object_schema({"heading": TEXT, "text": TEXT}),
         },
-        "no_action_reason": TEXT,
+        "labels": {"type": "array", "items": TEXT},
     }
 )
+BRIEF["required"] = list(BRIEF_FIELDS)
+
+
+def plan_schema(limit):
+    fields = TOPIC_FIELDS | {
+        "representative_event_refs": TOPIC_FIELDS["representative_event_refs"]
+        | {"maxItems": limit}
+    }
+    return object_schema(
+        {
+            "topics": {
+                "type": "array",
+                "items": object_schema(fields | {"brief": BRIEF}),
+            },
+            "recurrences": {
+                "type": "array",
+                "items": object_schema(
+                    fields
+                    | {
+                        "existing_work_urls": {
+                            "type": "array",
+                            "items": TEXT,
+                            "minItems": 1,
+                        },
+                    }
+                ),
+            },
+            "no_action_reason": TEXT,
+        }
+    )
 
 
 def group_findings(records):
@@ -317,33 +340,35 @@ def discover_work(urls, references):
 def validate(result, records, references, limit):
     if (
         not isinstance(result, dict)
-        or set(result) != {"topics", "no_action_reason"}
-        or not isinstance(result["topics"], list)
+        or set(result) != {"topics", "recurrences", "no_action_reason"}
+        or not all(isinstance(result[name], list) for name in ("topics", "recurrences"))
+        or not isinstance(result["no_action_reason"], str)
     ):
-        raise ValueError("Triage must return a finite topic list and no-action reason")
-    if not result["topics"] and not str(result["no_action_reason"]).strip():
-        raise ValueError("Triage must explain an empty plan")
+        raise ValueError(
+            "Discovery must return new topics, recurrences and a no-action reason"
+        )
+    if (
+        not (result["topics"] or result["recurrences"])
+        and not result["no_action_reason"].strip()
+    ):
+        raise ValueError("Discovery must explain an empty plan")
     by_id = {record["event"]["id"]: record for record in records}
     events = references["events"]
     seen_events, seen_topics, plans = set(), set(), []
-    for position, topic in enumerate(result["topics"]):
-        if not isinstance(topic, dict) or set(topic) != {
-            "key",
-            "title",
-            "priority",
-            "reason",
-            "representative_event_refs",
-            "existing_work_urls",
-            "brief",
-        }:
+    decisions = [(topic, False) for topic in result["topics"]]
+    decisions.extend((topic, True) for topic in result["recurrences"])
+    for position, (topic, recurrence) in enumerate(decisions):
+        fields = {*TOPIC_FIELDS, "existing_work_urls" if recurrence else "brief"}
+        if not isinstance(topic, dict) or set(topic) != fields:
             raise ValueError("Invalid topic fields")
-        urls = topic["existing_work_urls"]
+        urls = topic.get("existing_work_urls", [])
         if (
             not isinstance(urls, list)
             or any(not isinstance(url, str) for url in urls)
             or len({url.casefold() for url in urls}) != len(urls)
+            or bool(urls) != recurrence
         ):
-            raise ValueError("Topic cites unknown or duplicate existing work")
+            raise ValueError("Only recurrence decisions must cite existing work")
         discover_work(urls, references)
         canonical = {
             item["url"].casefold(): item["url"]
@@ -358,13 +383,16 @@ def validate(result, records, references, limit):
                 or not 1 <= len(topic[field].strip()) <= bound
             ):
                 raise ValueError("Topic needs a bounded title and explanation")
-        if (
-            not isinstance(topic["brief"], dict)
-            or not set(BRIEF_FIELDS) <= topic["brief"].keys()
-            or topic["brief"].keys() - set(BRIEF_FIELDS) - {"submission", "labels"}
-        ):
-            raise ValueError("Topic needs all four public brief fields")
-        safe_brief(topic)
+        if recurrence:
+            safe_title(topic["title"])
+        else:
+            if (
+                not isinstance(topic["brief"], dict)
+                or not set(BRIEF_FIELDS) <= topic["brief"].keys()
+                or topic["brief"].keys() - set(BRIEF_FIELDS) - {"submission", "labels"}
+            ):
+                raise ValueError("Topic needs all four public brief fields")
+            safe_brief(topic)
         refs = topic["representative_event_refs"]
         if (
             not isinstance(refs, list)
@@ -426,21 +454,9 @@ def triage(args, records, existing, previous=()):
         topic_namespace=args.topic_namespace,
     )
     write_json(args.output / "triage-references.json", references)
-    schema = copy.deepcopy(TRIAGE)
-    fields = schema["properties"]["topics"]["items"]
-    fields["properties"]["representative_event_refs"]["maxItems"] = args.limit
-    brief = object_schema(dict.fromkeys(BRIEF_FIELDS, TEXT))
-    brief["properties"].update(
-        submission={
-            "type": "array",
-            "items": object_schema({"heading": TEXT, "text": TEXT}),
-        },
-        labels={"type": "array", "items": TEXT},
+    result, measurement, issue = rank(
+        args, context, prepared_records, plan_schema(args.limit)
     )
-    fields["properties"]["brief"] = brief
-    fields["required"].append("brief")
-
-    result, measurement, issue = rank(args, context, prepared_records, schema)
     topics = validate(result, records, references, args.limit)
     updates = [
         {

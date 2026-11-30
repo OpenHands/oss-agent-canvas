@@ -2,7 +2,7 @@ import pytest
 
 from budget import RunBudget
 from common import topic_id, write_json
-from test_triage import topic
+from test_triage import recurrence, topic
 from test_weekly import inventory, record, SIGNAL
 import tracked_work
 import triage
@@ -41,21 +41,26 @@ def test_matching_uses_stable_identity_and_expands_semantic_matches_across_repos
 def test_triage_rejects_foreign_or_malformed_work_references(urls):
     rows = [record()]
     _, references, _ = triage.prepare(rows, [work(10)], [])
-    candidate = topic("e1") | {"existing_work_urls": urls}
+    candidate = recurrence("e1", urls)
     with pytest.raises(ValueError, match="existing work"):
         triage.validate(
-            {"topics": [candidate], "no_action_reason": ""}, rows, references, 3
+            {"topics": [], "recurrences": [candidate], "no_action_reason": ""},
+            rows,
+            references,
+            3,
         )
 
 
-def test_triage_requires_an_explicit_existing_work_decision():
+def test_new_topic_cannot_use_recurrence_fields():
     rows = [record()]
     _, references, _ = triage.prepare(rows, [work(10)], [])
-    candidate = topic("e1")
-    del candidate["existing_work_urls"]
+    candidate = topic("e1") | {"existing_work_urls": [work(10)["url"]]}
     with pytest.raises(ValueError, match="Invalid topic fields"):
         triage.validate(
-            {"topics": [candidate], "no_action_reason": ""}, rows, references, 3
+            {"topics": [candidate], "recurrences": [], "no_action_reason": ""},
+            rows,
+            references,
+            3,
         )
 
 
