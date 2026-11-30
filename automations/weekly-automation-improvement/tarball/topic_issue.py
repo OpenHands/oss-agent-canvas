@@ -1,10 +1,9 @@
 import hashlib
 import json
 import re
-from pathlib import Path
 
-from common import read_json, redact, write_json
-from github_io import command, github_pages, IMPROVEMENT_LABEL
+from common import redact, replace_json, write_json
+from github_io import IMPROVEMENT_LABEL, command, github_pages, label_names
 from raw_evidence import schema, PAGE
 
 SECTIONS = (
@@ -16,17 +15,12 @@ SECTIONS = (
     "Evidence",
     "Attempts and decisions",
 )
-READ_SECTIONS = (*SECTIONS, "Goal", "Scope and source")
-ISSUE_GUIDANCE = (
-    "The current-run issue brief is a living public explanation, understandable and reviewable by an engineer with GitHub access only, without Laminar or VM access. For a fresh issue it is the body; on an existing issue it is ONE comment you create for this run. "
-    "Use these exact level-two sections in order: Problem and impact; Observed example; Proposed prevention; Validation; Current status; Evidence; Attempts and decisions. "
-    "Before Evidence, name the affected automation/component in plain language, explain expected versus observed behavior and consequences, give a sanitized concrete example, and distinguish confirmed facts from hypotheses. "
-    "Explain how the proposed prevention addresses the mechanism, its scope and tradeoffs. State observable acceptance criteria, a concise public before/after result, available/tested counts and limitations; keep commands, hashes, raw identifiers and VM paths in Evidence. "
-    "Maintain ONE current brief. During this run, read the current issue and comments, then rewrite the sections of your current-run body or brief comment rather than appending a Current repair attempt, dated continuation, competing summary or final-result appendix. Never rewrite an existing human-authored or previous-run issue description. "
-    "Revise the same sections after diagnosis, a changed hypothesis, validation and independent review. Correct or remove disproved claims and obsolete blockers; Current status must reflect the latest verdict, PRs and remaining work. "
-    "Preserve human-authored text and comments, including any HUMAN template section. Preserve all ownership markers, evidence/catalog anchors and links needed to retrieve past records. "
-    "Before rewriting your brief, save its full prior body or comment privately under validation/issue-history/ with a unique filename, so the evidence catalog retains its exact text. Keep historical evidence roots/access references in the private catalogs; include them in Evidence only when safe for the destination repository. Prior attempts belong in comments/catalogs with a concise historical link, not repeated narratives in the current brief. "
-    "Never publish raw tasks, private quotations, credentials or sensitive customer details. Safe summaries and anonymized examples are required, not blanket omission of the explanation. "
+READ_SECTIONS = (
+    *SECTIONS,
+    "Findings",
+    "Prioritized topics",
+    "Goal",
+    "Scope and source",
 )
 
 
@@ -62,43 +56,6 @@ def public_issue_errors(body):
     return errors
 
 
-RECORD = "<!-- automation-improvement-record:"
-
-
-def brief(snapshot, evidence_root, location):
-    source, topic = snapshot["source"], snapshot["topic"]
-    links = []
-    for sample in snapshot["samples"]:
-        for trace in sample.get("trace_ids", [sample.get("trace_id")]):
-            if trace:
-                links.append(
-                    f"- [Conversation {sample['conversation_id']}; trace {trace}]({(snapshot.get('app_url') or 'https://laminar.app.all-hands.dev').rstrip('/')}/project/{snapshot['project_id']}/traces/{trace})"
-                )
-        links.extend(
-            f"- Signal event `{identifier}` (read with `read_signal`)."
-            for identifier in sample.get("selected_event_ids", [])
-        )
-    triage_issue = (snapshot.get("aggregation") or {}).get("triage_issue") or {}
-    if triage_issue.get("url"):
-        links.append(f"- [Weekly triage and priority context]({triage_issue['url']}).")
-    texts = (
-        f"Unconfirmed investigation lead: **{topic.get('title') or topic['key'].replace('-', ' ')}**. The public diagnosis must distinguish observed behavior from an inferred cause.",
-        "No public example has been written yet. The investigating agent must summarize a concrete observation without exposing private content.",
-        "Prevention is not selected yet. Investigate the actual source and describe a focused correction and its tradeoffs before proposing a repair.",
-        f"Use up to N={snapshot.get('validation_cohort', {}).get('sample_size', 5)} negative and random non-negative original inputs when available, without replacements. State public acceptance criteria, results and limitations; distinguish mechanism checks from historical task replay.",
-        "Investigation pending; no fix or improvement has been established.",
-        f"Repository: {source['repository']}. Initial baseline: `{source['revision']}`; this does not prove historical execution provenance.\n\n"
-        + "\n".join(links)
-        + f"\n\nPrivate evidence: `{evidence_root}`. "
-        + (f"Worker access: {location}. " if location else "")
-        + "Use read_issue_artifact for catalog references and scoped Laminar tools for original data. Raw tasks, prompts and logs remain private.\n\n<!-- topic-evidence:start -->\n<!-- topic-evidence:end -->",
-        "Earlier attempts and immutable evidence remain in the issue comments. Keep the current diagnosis and verdict in the sections above.\n\n<!-- topic-attempts:start -->\n<!-- topic-attempts:end -->",
-    )
-    return f"<!-- automation-improvement-topic: {topic['id']} -->\n\n" + "\n\n".join(
-        f"## {section}\n\n{text}" for section, text in zip(SECTIONS, texts, strict=True)
-    )
-
-
 class TopicIssue:
     def __init__(
         self,
@@ -108,7 +65,6 @@ class TopicIssue:
         value,
         comments,
         preview=False,
-        brief_comment_id=None,
     ):
         self.repository, self.output, self.evidence_root = (
             repository,
@@ -117,29 +73,7 @@ class TopicIssue:
         )
         self.value, self.comments, self.preview = value, comments, preview
         self.endpoint = f"repos/{repository}/issues/{value['number']}"
-        self.brief_comment_id = brief_comment_id
         self.sequence = 0
-
-    @classmethod
-    def ensure(cls, snapshot, output, preview=False):
-        repository = snapshot["source"]["repository"]
-        topic = snapshot["topic"]
-        if (
-            not re.fullmatch(r"[\w.-]+/[\w.-]+", repository)
-            or not re.fullmatch(r"[a-z0-9-]+", topic["id"])
-            or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", topic["key"])
-        ):
-            raise ValueError("Invalid repair issue scope")
-        evidence_root = Path(snapshot["issue_evidence_dir"]).expanduser().resolve()
-        body = redact(brief(snapshot, evidence_root, snapshot.get("evidence_location")))
-        return cls.ensure_brief(
-            repository,
-            output,
-            evidence_root,
-            body,
-            "Automation improvement: " + topic["key"].replace("-", " "),
-            preview,
-        )
 
     @classmethod
     def ensure_brief(
@@ -164,30 +98,26 @@ class TopicIssue:
                 [],
                 True,
             )
-        rows = github_pages(
-            f"repos/{repository}/issues?state=all&labels={IMPROVEMENT_LABEL}&per_page=100",
-            command,
-        )
         marker = body.splitlines()[0]
+        payload = output / "create-issue.json"
+        required = [IMPROVEMENT_LABEL] if labels is None else labels
+        query = "state=all"
+        if not payload.exists():
+            query += f"&labels={IMPROVEMENT_LABEL}"
         found = [
-            item
-            for item in rows
-            if not item.get("pull_request") and marker in (item.get("body") or "")
+            row
+            for row in github_pages(
+                f"repos/{repository}/issues?{query}&per_page=100", command
+            )
+            if "pull_request" not in row
+            and marker in (row.get("body") or "").splitlines()
         ]
         if len(found) > 1:
-            raise ValueError("Multiple issues own this repair topic")
+            raise ValueError("Multiple issues have the same discovery identity")
         if found:
             value = found[0]
         else:
-            payload = output / "create-issue.json"
-            write_json(
-                payload,
-                {
-                    "title": title,
-                    "body": body,
-                    "labels": labels if labels is not None else [IMPROVEMENT_LABEL],
-                },
-            )
+            replace_json(payload, {"title": title, "body": body, "labels": required})
             value = json.loads(
                 command(
                     [
@@ -201,36 +131,35 @@ class TopicIssue:
                     ]
                 )
             )
+        issue = cls(repository, output, evidence_root, value, [])
+        created_here = payload.exists()
+        if created_here:
+            issue.refresh()
         if (
-            value["html_url"]
-            != f"https://github.com/{repository}/issues/{value['number']}"
+            issue.value["html_url"].casefold()
+            != f"https://github.com/{repository}/issues/{issue.value['number']}".casefold()
+            or "pull_request" in issue.value
+            or (issue.value.get("body") or "").splitlines().count(marker) != 1
         ):
-            raise ValueError("Repair issue belongs to a different repository")
-        comments = github_pages(
-            f"repos/{repository}/issues/{value['number']}/comments?per_page=100",
-            command,
-        )
-        return cls(
-            repository,
-            output,
-            evidence_root,
-            value,
-            comments,
-        )
+            raise ValueError("GitHub did not confirm the issue identity")
+        if created_here:
+            missing = {label.casefold() for label in required} - {
+                label.casefold() for label in label_names(issue.value)
+            }
+            if missing:
+                raise ValueError(
+                    "GitHub issue is missing publication labels: "
+                    + ", ".join(sorted(missing))
+                )
+        return issue
 
-    def refresh(self):
+    def refresh(self, *, comments=False):
         if not self.preview:
             self.value = json.loads(command(["gh", "api", self.endpoint]))
-            self.comments = github_pages(
-                self.endpoint + "/comments?per_page=100", command
-            )
-            if self.brief_comment_id is not None:
-                brief = next(
-                    item
-                    for item in self.comments
-                    if item["id"] == self.brief_comment_id
+            if comments:
+                self.comments = github_pages(
+                    self.endpoint + "/comments?per_page=100", command
                 )
-                self.value["body"] = brief["body"]
         return self.context()
 
     def context(self):
@@ -238,7 +167,6 @@ class TopicIssue:
             "url": self.value["html_url"],
             "number": self.value["number"],
             "body": self.value["body"],
-            "brief_comment_id": self.brief_comment_id,
             "sections": list(READ_SECTIONS),
             "records": [
                 {
@@ -283,68 +211,52 @@ class TopicIssue:
             return
         self.sequence += 1
         payload = self.output / f"issue-body-{self.sequence:04d}.json"
-        write_json(payload, {"body": body})
-        endpoint = (
-            f"repos/{self.repository}/issues/comments/{self.brief_comment_id}"
-            if self.brief_comment_id is not None
-            else self.endpoint
-        )
-        value = json.loads(
+        replace_json(payload, {"body": body})
+        self.value = json.loads(
             command(
                 [
                     "gh",
                     "api",
                     "--method",
                     "PATCH",
-                    endpoint,
+                    self.endpoint,
                     "--input",
                     str(payload),
                 ]
             )
         )
-        if self.brief_comment_id is None:
-            self.value = value
-        else:
-            self.value["body"] = value["body"]
 
-    def update_block(self, name, content):
+    def update_blocks(self, blocks, *, expected=None):
         self.refresh()
-        start, end = f"<!-- {name}:start -->", f"<!-- {name}:end -->"
         body = self.value["body"]
-        if (
-            body.count(start) != 1
-            or body.count(end) != 1
-            or body.index(start) >= body.index(end)
-        ):
-            raise ValueError("Central issue record section is missing or ambiguous")
-        updated = (
-            body[: body.index(start) + len(start)]
-            + "\n"
-            + content.strip()
-            + "\n"
-            + body[body.index(end) :]
-        )
+        if expected is not None and expected not in body:
+            raise ValueError("Issue evidence changed during publication")
+        replacements = {}
+        for name, content in blocks.items():
+            start, end = f"<!-- {name}:start -->", f"<!-- {name}:end -->"
+            if (
+                body.count(start) != 1
+                or body.count(end) != 1
+                or body.index(start) >= body.index(end)
+            ):
+                raise ValueError(f"Issue section is missing or ambiguous: {name}")
+            left = body.index(start)
+            right = body.index(end) + len(end)
+            replacements[name] = (left, right, f"{start}\n{content.strip()}\n{end}")
+        updated = body
+        for left, right, replacement in sorted(replacements.values(), reverse=True):
+            updated = updated[:left] + replacement + updated[right:]
         if updated != body:
             self.update_body(updated)
+            self.refresh()
+        if any(
+            replacement not in self.value["body"]
+            for _, _, replacement in replacements.values()
+        ):
+            raise ValueError("GitHub did not confirm the issue update")
 
-    def related(self, urls):
-        self.refresh()
-        body = self.value["body"]
-        start, end = "<!-- topic-related:start -->", "<!-- topic-related:end -->"
-        if start not in body and end not in body:
-            anchor = "<!-- topic-evidence:start -->"
-            if body.count(anchor) != 1:
-                raise ValueError(
-                    "Central issue evidence section is missing or ambiguous"
-                )
-            self.update_body(
-                body.replace(anchor, start + "\n" + end + "\n\n" + anchor, 1)
-            )
-        self.update_block(
-            "topic-related",
-            "### Related repair work\n\n"
-            + "\n".join("- " + url for url in sorted(set(urls))),
-        )
+    def update_block(self, name, content, *, expected=None):
+        self.update_blocks({name: content}, expected=expected)
 
     def read_artifact(self, reference):
         if not isinstance(reference, str) or not re.fullmatch(
@@ -361,202 +273,9 @@ class TopicIssue:
             raise ValueError("Private evidence was modified")
         return data.decode()
 
-    def record(self, title, summary, artifacts):
+    def archive(self, artifacts):
         catalog = [self.artifact(name, value) for name, value in artifacts.items()]
-        index = self.artifact("evidence-index.json", catalog)
-        content = (
-            f"## {title}\n\n{summary}\n\n### Private evidence catalog\n\n"
-            f"The complete index contains {len(catalog)} artifacts. Read it with "
-            "`read_issue_artifact(reference, offset)`, then use the same tool for each indexed reference. "
-            "Raw content and storage/access details stay on the authorized automation worker.\n\n| Evidence | Reference |\n|---|---|\n"
-            f"| evidence-index.json | `{index['reference']}` |"
-        )
-        if len(content) > 60000:
-            raise ValueError("Issue attempt summary exceeds its size budget")
-        if redact(content) != content:
-            raise ValueError("Public evidence summary contains a possible credential")
-        marker = f"{RECORD} {hashlib.sha256(content.encode()).hexdigest()} -->"
-        found = [item for item in self.comments if item["body"].startswith(marker)]
-        if found:
-            item = found[0]
-        else:
-            self.sequence += 1
-            payload = self.output / f"comment-{self.sequence:04d}.json"
-            write_json(payload, {"body": marker + "\n" + content})
-            item = (
-                {"id": self.sequence, "html_url": None, "body": marker + "\n" + content}
-                if self.preview
-                else json.loads(
-                    command(
-                        [
-                            "gh",
-                            "api",
-                            "--method",
-                            "POST",
-                            self.endpoint + "/comments",
-                            "--input",
-                            str(payload),
-                        ]
-                    )
-                )
-            )
-            self.comments.append(item)
-        kind = "evidence" if title.startswith("Evidence") else "attempts"
-        link = f"- [{title}]({item.get('html_url') or '#preview'}) — comment `{item['id']}`."
-        self.update_block("topic-" + kind, link)
-        return {"id": item["id"], "url": item.get("html_url")}
-
-    def frozen(self, snapshot):
-        artifacts = {
-            "original-context.json": {
-                key: snapshot.get(key)
-                for key in ("project_id", "source", "topic", "aggregation")
-            }
-        }
-        artifacts["original-context.json"]["samples"] = [
-            {
-                key: sample.get(key)
-                for key in (
-                    "case_id",
-                    "automation_id",
-                    "conversation_id",
-                    "trace_ids",
-                    "selected_event_ids",
-                    "initial_instructions",
-                    "instruction_coverage",
-                    "source_resolution",
-                    "flow1_events",
-                )
-            }
-            for sample in snapshot["samples"]
-        ]
-        if snapshot.get("validation_cohort"):
-            cohort = read_json(Path(snapshot["validation_cohort"]["path"]), 32_000_000)
-            artifacts["validation-inputs.json"] = {
-                "scope": cohort.get("scope"),
-                "selection": cohort.get("selection"),
-                "errors": cohort["errors"],
-                "cases": [
-                    {
-                        key: sample.get(key)
-                        for key in (
-                            "case_id",
-                            "classification",
-                            "conversation_id",
-                            "trace_id",
-                            "signal_event_id",
-                            "native_payload",
-                            "repository_snapshot",
-                            "github_reads",
-                        )
-                    }
-                    for sample in cohort["samples"]
-                ],
-            }
-        return self.record(
-            "Evidence — frozen context",
-            f"Frozen source baseline: `{snapshot['source']['revision']}`. Validation sample parameter N={snapshot.get('validation_cohort', {}).get('sample_size', 5)}. Original task, approved source and selected validation inputs are preserved privately. Production traces are linked in the issue's Evidence section.",
-            artifacts,
-        )
-
-    def attempt(self, output, report, publication=None):
-        artifacts = {
-            "investigation.json": {
-                key: report.get(key)
-                for key in ("findings", "rejected_findings", "proposals", "errors")
-            }
-        }
-        coding = output / "coding-agent"
-        if coding.exists():
-            for path in sorted(coding.glob("*.json")):
-                artifacts[str(path.relative_to(output))] = read_json(path, 32_000_000)
-            for path in sorted((coding / "completions").glob("*.json")):
-                artifacts[str(path.relative_to(output))] = read_json(path, 32_000_000)
-        for stage, pattern in (
-            (output, "coordinator*.json"),
-            (output / "comparison/semantic-review", "validation*.json"),
-        ):
-            for folder in ("requests", "responses", "measurements"):
-                for path in sorted((stage / folder).glob(pattern)):
-                    artifacts[str(path.relative_to(output))] = read_json(
-                        path, 32_000_000
-                    )
-        if (output / "validation.json").exists():
-            artifacts["validation.json"] = read_json(output / "validation.json")
-        for name in (
-            "paired-evidence-review.json",
-            "paired-review-failure.json",
-            "comparison-budget.json",
-            "comparison/budget.json",
-        ):
-            if (output / name).exists():
-                artifacts[name] = read_json(output / name)
-        for path in sorted(output.glob("*-check.json")):
-            artifacts[path.name] = read_json(path)
-        receipt = output / "comparison/evidence.json"
-        if (output / "paired-checks.json").exists():
-            receipt = output / "paired-checks.json"
-        summary = "Investigation recorded; no behavioral improvement is established."
-        if receipt.exists():
-            value = read_json(receipt)
-            if value["status"] not in (
-                "inconclusive",
-                "regressed",
-                "improvement_on_development_cases",
-            ):
-                raise ValueError("Invalid comparison status")
-            summary = f"Comparison verdict: **{value['status']}**. Full task-specific reasoning and results are in the private comparison receipt."
-            if value.get("assessment", {}).get("claim") == "mechanism_tested":
-                summary += " This is executed mechanism-test evidence, not a complete historical-cohort or population-quality evaluation."
-            for key in ("baseline", "candidate"):
-                if value.get(key) and re.fullmatch(r"[a-f0-9]{40}", value[key]):
-                    summary += f"\n\n{key.capitalize()}: `{value[key]}`."
-            artifacts["comparison-receipt.json"] = value
-        elif (output / "comparison-failure.json").exists():
-            artifacts["comparison-failure.json"] = read_json(
-                output / "comparison-failure.json"
-            )
-        request_path = output / "comparison-request.json"
-        request = read_json(request_path) if request_path.exists() else {"plan": {}}
-        if request_path.exists():
-            artifacts["comparison-request.json"] = request
-        runs = Path(request["plan"].get("recorded_runs") or output / "comparison/runs")
-        if runs.exists():
-            for path in sorted(runs.glob("*/*.json")):
-                if path.name in (
-                    "case.json",
-                    "world.json",
-                    "events.json",
-                    "prompt.json",
-                    "result.json",
-                    "measurements.json",
-                    "publication.json",
-                ):
-                    artifacts[str(path.relative_to(runs))] = read_json(path, 32_000_000)
-            for path in (
-                output / "comparison/runs/manifest.json",
-                output / "comparison/runs/comparison.json",
-                output / "comparison/semantic-assessment.json",
-            ):
-                if path.exists():
-                    artifacts[path.name] = read_json(path, 32_000_000)
-        for log in sorted(output.glob("*.log")):
-            if log.stat().st_size > 16_000_000:
-                raise ValueError("Execution log exceeds its byte budget")
-            artifacts[log.name] = log.read_text(errors="replace")
-        if publication:
-            artifacts["publication.json"] = publication
-            url = publication.get("pr_url", "")
-            if re.fullmatch(
-                r"https://github.com/"
-                + re.escape(self.repository)
-                + r"/pull/[1-9][0-9]*",
-                url,
-            ):
-                summary += f"\n\nRepair PR: {url}."
-        return self.record(
-            "Attempts and decisions — " + output.name, summary, artifacts
-        )
+        return self.artifact("evidence-index.json", catalog)["reference"]
 
 
 class IssueReader:
@@ -608,7 +327,7 @@ class IssueReader:
         if name == "read_issue_artifact":
             text = self.issue.read_artifact(arguments["reference"])
         elif name == "read_issue":
-            self.issue.refresh()
+            self.issue.refresh(comments=True)
             text, section = self.issue.value["body"], arguments["section"]
             if section != "all":
                 if section not in READ_SECTIONS:

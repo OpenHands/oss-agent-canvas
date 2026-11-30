@@ -1,19 +1,18 @@
 import datetime as dt
 import hashlib
 import json
-import random
-import secrets
 import uuid
 from collections import Counter
 from pathlib import Path
 
-from common import encode, redact, timestamp, write_json
-from attribution import automation_ids, candidates as owner_candidates, ownership
-from flow1 import estimated_cost, signal_definition
+from common import encode, redact, timestamp
+from attribution import ownership
+from flow1 import definition_key, estimated_cost, signal_definition
+from signal_history import latest_events
 from laminar import META, SESSION, object_value
 
 
-def collect_events(client, handled, *, aggregate=False):
+def collect_events(client):
     args = client.args
     until = timestamp(
         args.until or (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=10)).isoformat()
@@ -30,23 +29,18 @@ def collect_events(client, handled, *, aggregate=False):
     )
     profile = {key: profile[key] for key in ("id", "provider", "config", "models")}
     definitions = {str(definition["version"]): definition}
-    if aggregate:
-        from triage import definition_key
-
-        history = client.request(
-            client.base + "/v1/signals/" + identifier + "/versions"
-        )
-        for entry in history["versions"]:
-            fields = dict(entry["definition"])
-            if "llmModel" in fields:
-                fields["model"] = fields.pop("llmModel")
-            if "structuredOutputSchema" in fields:
-                fields["structuredOutput"] = fields.pop("structuredOutputSchema")
-            older = definition | fields | {"version": entry["version"]}
-            if definition_key(older) == definition_key(definition):
-                definitions[str(older["version"])] = signal_definition(
-                    older, args.project_id
-                )
+    history = client.request(client.base + "/v1/signals/" + identifier + "/versions")
+    for entry in history["versions"]:
+        fields = dict(entry["definition"])
+        if "llmModel" in fields:
+            fields["model"] = fields.pop("llmModel")
+        if "structuredOutputSchema" in fields:
+            fields["structuredOutput"] = fields.pop("structuredOutputSchema")
+        older = definition | fields | {"version": entry["version"]}
+        if definition_key(older) == definition_key(definition):
+            definitions[str(older["version"])] = signal_definition(
+                older, args.project_id
+            )
     versions = ",".join(str(int(version)) for version in definitions)
     scope = (
         f"signal_id='{identifier}' AND signal_version IN ({versions}) "
@@ -60,27 +54,37 @@ def collect_events(client, handled, *, aggregate=False):
     )
     if len(rows) > args.population_limit:
         raise ValueError("Signal run window exceeds its population budget")
-    attempts, latest = {}, {}
+    latest = latest_events(definition_key(definition), rows)
+    attempts, observed = {}, {}
     for run in sorted(
-        rows, key=lambda row: (timestamp(row["updated_at"]), row["run_id"])
+        rows,
+        key=lambda row: (
+            timestamp(row["updated_at"]),
+            row["run_id"],
+            row["status"] not in ("PENDING", "PROCESSING"),
+        ),
     ):
         attempts[run["run_id"]] = run
-        latest[run["trace_id"]] = run
+        trace = run["trace_id"]
+        previous = observed.get(trace)
+        if (
+            previous
+            and previous["run_id"] == run["run_id"]
+            and timestamp(previous["updated_at"]) == timestamp(run["updated_at"])
+        ):
+            if latest[trace] is None and (
+                previous.get("event_id") or run.get("event_id")
+            ) not in (None, "", str(uuid.UUID(int=0))):
+                run = run | {"status": "UNKNOWN", "event_id": None}
+        observed[trace] = run
     candidates = {
         str(uuid.UUID(run["event_id"])): run
-        for run in latest.values()
+        for run in observed.values()
         if run["status"] == "COMPLETED"
-        and run.get("event_id") not in (None, "", str(uuid.UUID(int=0)))
-        and run["event_id"] not in handled
+        and run.get("event_id")
+        and latest[run["trace_id"]] == run["event_id"]
     }
-    seed = args.seed if args.seed is not None else secrets.randbits(64)
-    selected = (
-        sorted(candidates)
-        if aggregate
-        else random.Random(seed).sample(
-            sorted(candidates), min(args.limit, len(candidates))
-        )
-    )
+    selected = sorted(candidates)
     pricing = json.loads(Path(__file__).with_name("flow1-pricing.json").read_text())
     snapshot = {
         "schema_version": 1,
@@ -94,11 +98,8 @@ def collect_events(client, handled, *, aggregate=False):
         "flow1_pricing": pricing,
         "window": {"since": since.isoformat(), "until": until.isoformat()},
         "selection": {
-            "method": "all_unhandled_events"
-            if aggregate
-            else "uniform_random_without_replacement",
+            "method": "all_persisted_findings",
             "unit": "unhandled_signal_event",
-            "seed": seed,
             "population_size": len(candidates),
             "sample_size": len(selected),
             "selected_event_ids": selected,
@@ -108,9 +109,7 @@ def collect_events(client, handled, *, aggregate=False):
             "population_sha256": hashlib.sha256(
                 encode(sorted(candidates)).encode()
             ).hexdigest(),
-            "frame": "Latest completed finding events of compatible Signal versions; upstream trace sampling is separate"
-            if aggregate
-            else "Latest completed finding events of this Signal version; upstream trace sampling is separate",
+            "frame": "Latest completed findings across compatible Signal versions",
         },
         "signal_run_summary": {
             "attempts": len(attempts),
@@ -133,62 +132,13 @@ def collect_events(client, handled, *, aggregate=False):
             else 0,
             "estimated_cost_scope": "all observed attempts in the window, not new charges for this reader",
         },
-        "samples": [],
         "collection_errors": [],
         "attribution_warnings": [],
     }
-    if aggregate:
-        snapshot["latest_runs"] = list(latest.values())
-        snapshot["events"] = collect_cards(client, snapshot, candidates)
-        snapshot["collection_measurements"] = client.measurements
-        snapshot = redact(snapshot)
-        snapshot["selection"]["population_sha256"] = hashlib.sha256(
-            encode(sorted(candidates)).encode()
-        ).hexdigest()
-        write_json(args.output / "input.json", snapshot)
-        return snapshot
-    grouped = {}
-    for event_id in selected:
-        run = candidates[event_id]
-        trace_id = str(uuid.UUID(run["trace_id"]))
-        owners = client.query(
-            f"SELECT DISTINCT JSONExtractString(attributes,'{SESSION}') AS conversation_id,"
-            f"JSONExtractString(attributes,'{META}automation.id') AS automation_id,"
-            f"JSONExtractString(attributes,'{META}automation.run_id') AS run_id,"
-            f"JSONExtractString(attributes,'{META}automation.name') AS automation_name "
-            f"FROM spans WHERE trace_id='{trace_id}' AND name='automation.conversation' LIMIT 3"
-        )
-        if len(owners) != 1 or not owners[0]["conversation_id"]:
-            snapshot["collection_errors"].append(
-                {
-                    "event_id": event_id,
-                    "error": "Missing or ambiguous automation/conversation ownership",
-                }
-            )
-            continue
-        owner = owners[0]
-        conversation_id = str(uuid.UUID(owner["conversation_id"]))
-        case = grouped.setdefault(
-            conversation_id,
-            {**owner, "selected_event_ids": [], "flow1_required_trace_ids": []},
-        )
-        case["selected_event_ids"].append(event_id)
-        case["flow1_required_trace_ids"].append(trace_id)
-    for index, owner in enumerate(grouped.values(), 1):
-        sample = {**owner, "case_id": f"c{index}", "spans": [], "signals": []}
-        snapshot["samples"].append(sample)
-        try:
-            client.load_sample(sample)
-            client.load_flow1(sample, definition)
-        except (ValueError, KeyError, OSError) as error:
-            sample["collection_error"] = str(error)
+    snapshot["latest_runs"] = list(observed.values())
+    snapshot["events"] = collect_cards(client, snapshot, candidates)
     snapshot["collection_measurements"] = client.measurements
-    snapshot = redact(snapshot)
-    snapshot["selection"]["population_sha256"] = hashlib.sha256(
-        encode(sorted(candidates)).encode()
-    ).hexdigest()
-    write_json(args.output / "input.json", snapshot)
-    return snapshot
+    return redact(snapshot)
 
 
 def collect_cards(client, snapshot, candidates):
@@ -265,72 +215,3 @@ def collect_cards(client, snapshot, candidates):
                     {"event_id": event_id, "error": str(error)}
                 )
     return records
-
-
-def hydrate_events(client, inventory, records):
-    grouped = {}
-    for record in records:
-        owner, event = record["owner"], record["event"]
-        if owner is None:
-            grouped["trace:" + event["trace_id"]] = {
-                "conversation_id": None,
-                "automation_id": next(iter(automation_ids(record)), None)
-                if len(automation_ids(record)) == 1
-                else None,
-                "trace_id": event["trace_id"],
-                "owner_candidates": owner_candidates(record),
-                "attribution_status": record["attribution_status"],
-                "selected_event_ids": [event["id"]],
-                "flow1_required_trace_ids": [event["trace_id"]],
-                "flow1_signal": record["definition"],
-                "flow1_events": [event],
-                "flow1_runs": [record["run"]],
-            }
-            continue
-        conversation = owner["conversation_id"]
-        if conversation in grouped:
-            raise ValueError("Select at most one representative per conversation")
-        grouped[conversation] = {
-            **owner,
-            "selected_event_ids": [event["id"]],
-            "flow1_required_trace_ids": [event["trace_id"]],
-            "flow1_signal": record["definition"],
-        }
-    samples = []
-    for index, owner in enumerate(grouped.values(), 1):
-        sample = {**owner, "case_id": f"c{index}", "spans": [], "signals": []}
-        samples.append(sample)
-        try:
-            if sample.get("attribution_status"):
-                trace = str(uuid.UUID(sample["trace_id"]))
-                sample["trace_ids"] = [trace]
-                sample["signals"] = sample["flow1_events"]
-                sample["attribution_warning"] = (
-                    "Trace-level finding; candidate conversations are not confirmed negative inputs. Resolve attribution from cited spans before replay."
-                )
-                sample["span_index"] = client.query(
-                    f"SELECT span_id,parent_span_id,name,span_type,status,start_time,end_time,JSONExtractString(attributes,'{SESSION}') AS conversation_id,length(input) AS input_bytes,length(output) AS output_bytes FROM spans WHERE trace_id='{trace}' ORDER BY start_time,span_id LIMIT {client.args.max_spans + 1}"
-                )
-                sample["span_index_clipped"] = (
-                    len(sample["span_index"]) > client.args.max_spans
-                )
-                sample["span_index"] = sample["span_index"][: client.args.max_spans]
-                continue
-            client.load_sample(sample)
-            client.load_flow1(sample, sample["flow1_signal"])
-        except (ValueError, KeyError, OSError) as error:
-            sample["collection_error"] = str(error)
-    return {
-        key: value
-        for key, value in inventory.items()
-        if key not in ("events", "latest_runs")
-    } | {
-        "samples": samples,
-        "selection": inventory["selection"]
-        | {
-            "method": "luna_ranked_representatives_per_topic",
-            "selected_event_ids": [record["event"]["id"] for record in records],
-            "sample_size": len(records),
-            "inclusion_probability": None,
-        },
-    }

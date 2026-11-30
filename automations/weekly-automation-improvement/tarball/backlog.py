@@ -1,9 +1,10 @@
 import hashlib
+import json
 import re
 from pathlib import Path
 
 from common import redact
-from github_io import IMPROVEMENT_LABEL, command, github_pages
+from github_io import IMPROVEMENT_LABEL, command, github_pages, label_names
 from topic_issue import SECTIONS, TopicIssue, public_issue_errors
 
 TOPIC = "improvement-topic"
@@ -14,8 +15,6 @@ PRIORITIES = tuple(f"priority:P{i}" for i in range(4))
 LABELS = {
     TOPIC: "6056B3",
     READY: "0E8A16",
-    ACTIVE: "1D76DB",
-    BLOCKED: "B60205",
     **dict.fromkeys(PRIORITIES, "FBCA04"),
 }
 IDENTITY = re.compile(
@@ -67,12 +66,15 @@ def issue_guides(source):
     ]
 
 
-def ensure_labels(repository):
+def ensure_labels(repository, *, topics=True):
     existing = {
-        row["name"].casefold(): row["name"]
-        for row in github_pages(f"repos/{repository}/labels?per_page=100", command)
+        name.casefold(): name
+        for name in label_names(
+            {"labels": github_pages(f"repos/{repository}/labels?per_page=100", command)}
+        )
     }
-    for name, color in {IMPROVEMENT_LABEL: "5319E7", **LABELS}.items():
+    required = {IMPROVEMENT_LABEL: "5319E7"} | (LABELS if topics else {})
+    for name, color in required.items():
         if name.casefold() not in existing:
             command(
                 ["gh", "label", "create", name, "--repo", repository, "--color", color]
@@ -128,6 +130,23 @@ def safe_brief(topic):
     return brief
 
 
+def public_reason(reason):
+    if (
+        not reason
+        or len(reason) > 600
+        or redact(reason) != reason
+        or re.search(
+            r"[<>\\`]|https?://|[\w.-]+/[\w./-]+|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+            reason,
+            re.I,
+        )
+    ):
+        return (
+            "Supporting priority rationale is retained in the private evidence index."
+        )
+    return " ".join(reason.split()).replace("@", "&#64;")
+
+
 def event_markers(topic):
     return "".join(
         "<!-- automation-improvement-finding: "
@@ -149,23 +168,29 @@ def input_text(reference):
     )
 
 
-def publish(config, context, topic, existing, output, *, preview=False):
+def publish(config, context, topic, existing, output, known_labels):
     scope = namespace(config, context["state_dir"])
     repository = existing["repository"] if existing else config["repository"]
     topic_id = identity(existing, scope) if existing else topic["id"]
+    if not topic_id:
+        raise ValueError("Topic issue is outside the discovery scope")
     root = evidence_root(context["state_dir"], repository, topic_id)
-    if preview:
-        safe_brief(topic)
-        return existing["url"] if existing else None
-
     output.mkdir(parents=True, mode=0o700, exist_ok=True)
-    io = TopicIssue(repository, output, root, {"number": 0}, [], preview)
-    old_body = existing["body"] if existing else ""
-    old_refs = REFERENCE.findall(old_body)
-    if existing and len(old_refs) != 1:
-        raise ValueError(
-            "Backlog issue has a missing or ambiguous private evidence reference"
-        )
+    number = int(existing["url"].rsplit("/", 1)[1]) if existing else 0
+    issue = TopicIssue(repository, output, root, {"number": number}, [])
+    old_refs = []
+    if existing:
+        issue.refresh()
+        if (
+            issue.value["html_url"].casefold() != existing["url"].casefold()
+            or identity({"kind": "issue", "body": issue.value["body"]}, scope)
+            != topic_id
+        ):
+            raise ValueError("GitHub topic identity changed during publication")
+        old_refs = REFERENCE.findall(issue.value["body"])
+        if len(old_refs) != 1:
+            raise ValueError("Topic issue needs one private evidence reference")
+
     topic = topic | {"id": topic_id}
     data = {
         "topic": topic,
@@ -177,19 +202,35 @@ def publish(config, context, topic, existing, output, *, preview=False):
         "triage_evidence_dir": context["triage_evidence_dir"],
         "previous_reference": old_refs[0] if old_refs else None,
     }
-    reference = io.artifact("topic-input.json", data)["reference"]
-    brief = safe_brief(topic)
-    if existing:
-        number = int(existing["url"].rsplit("/", 1)[1])
-        issue = TopicIssue(repository, output, root, {"number": number}, [], preview)
-        issue.refresh()
-        if REFERENCE.findall(issue.value["body"]) != old_refs:
-            raise ValueError("Backlog issue evidence changed during triage")
-        if "<!-- automation-improvement-run:" not in issue.value["body"]:
-            issue.update_block("backlog-observation", brief["example"])
-        issue.update_block("backlog-input", input_text(reference))
-        return existing["url"]
+    reference = None
+    if old_refs:
+        current = json.loads(issue.read_artifact(old_refs[0]))
+        if (
+            current.get("repository") != data["repository"]
+            or current.get("namespace") != scope
+            or current.get("topic", {}).get("id") != topic_id
+        ):
+            raise ValueError("Private evidence does not belong to this topic")
+        if current.get("records_path") == data["records_path"] and current[
+            "topic"
+        ] == redact(topic):
+            reference = old_refs[0]
+    if reference is None:
+        reference = issue.artifact("topic-input.json", data)["reference"]
 
+    weekly_url = context["triage_issue"]["url"]
+    evidence = input_text(reference)
+    if repository.casefold() == config["repository"].casefold():
+        evidence += f"\n\n[Weekly discovery summary]({weekly_url})."
+    if existing:
+        issue.update_block(
+            "backlog-input",
+            evidence,
+            expected=f"<!-- automation-improvement-input: {old_refs[0]} -->",
+        )
+        return issue.value["html_url"]
+
+    brief = safe_brief(topic)
     texts = (
         brief["problem"],
         block("backlog-observation", brief["example"]),
@@ -200,12 +241,11 @@ def publish(config, context, topic, existing, output, *, preview=False):
             for section in brief.get("submission", [])
         ),
         block(
-            "backlog-status", "Ready for investigation. No repair has been validated."
+            "backlog-status",
+            "Ready for investigation. Proposed prevention and validation describe work to investigate.",
         ),
-        block("backlog-input", input_text(reference))
-        + "\n\n"
-        + block("topic-evidence", ""),
-        "Initial triage recorded this investigation lead."
+        block("backlog-input", evidence) + "\n\n" + block("topic-evidence", ""),
+        f"Discovery ranked this topic **P{topic['priority']}**. {public_reason(topic['reason'])}"
         + "\n\n"
         + block("topic-attempts", ""),
     )
@@ -220,25 +260,20 @@ def publish(config, context, topic, existing, output, *, preview=False):
         )
     )
     if public_issue_errors(body):
-        raise ValueError("Backlog issue needs all public brief sections")
+        raise ValueError("Topic issue needs all public brief sections")
     labels = [IMPROVEMENT_LABEL, TOPIC, READY, PRIORITIES[topic["priority"]]]
-    known_labels = ensure_labels(repository)
-    reserved = {label.casefold() for label in LABELS} | {IMPROVEMENT_LABEL}
+    reserved = {
+        label.casefold() for label in (*LABELS, ACTIVE, BLOCKED, IMPROVEMENT_LABEL)
+    }
     for name in brief.get("labels", []):
         key = name.casefold()
         if key not in known_labels or key in reserved:
-            raise ValueError(
-                "Repository issue guide requested an unavailable or reserved label"
-            )
+            raise ValueError("Issue guide requested an unavailable or reserved label")
         if known_labels[key] not in labels:
             labels.append(known_labels[key])
     issue = TopicIssue.ensure_brief(
-        repository,
-        output,
-        root,
-        body,
-        topic["title"],
-        preview,
-        labels=labels,
+        repository, output, root, body, topic["title"], labels=labels
     )
+    if REFERENCE.findall(issue.value["body"]) != [reference]:
+        raise ValueError("GitHub did not confirm the topic evidence reference")
     return issue.value["html_url"]

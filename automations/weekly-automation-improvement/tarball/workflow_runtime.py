@@ -7,7 +7,7 @@ from pathlib import Path
 
 from budget import RunBudget
 from common import encode, read_json, redact
-from repair_policy import resolve as repair_policy
+from repository_scope import resolve
 
 
 def load_environment(config):
@@ -24,32 +24,19 @@ def load_environment(config):
     os.environ["LLM_BASE_URL"] = config["llm_base_url"]
 
 
-def run(config, run_locked, *, dry_run=False, limit=3, seed=None):
+def run(config, run_locked, *, dry_run=False, limit=3):
     if type(config.get("isolated_validation", False)) is not bool:
         raise ValueError("isolated_validation must be a boolean")
-    if "max_prs_per_run" in config:
-        raise ValueError(
-            "Replace max_prs_per_run with max_topics_per_run; one topic may produce several PRs"
-        )
-    for name, default in (
-        ("max_topics_per_run", 10),
-        ("repair_concurrency", config.get("max_topics_per_run", 10)),
-        ("validation_sample_size", 5),
-        ("max_repair_attempts", 2),
+    profile = config.get("triage_agent_profile")
+    if profile is not None and (
+        not isinstance(profile, str) or not re.fullmatch(r"[\w.-]+", profile)
     ):
-        if type(config.get(name, default)) is not int or config.get(name, default) < 1:
-            raise ValueError(name + " must be a positive integer")
-    for role in ("repair", "triage", "review"):
-        profile = config.get(role + "_agent_profile")
-        if profile is not None and (
-            not isinstance(profile, str) or not re.fullmatch(r"[\w.-]+", profile)
-        ):
-            raise ValueError(
-                role + "_agent_profile must be a saved OpenHands profile name or null"
-            )
+        raise ValueError(
+            "triage_agent_profile must be a saved OpenHands profile name or null"
+        )
     if type(limit) is not int or not 1 <= limit <= 3:
         raise ValueError("Select one to three representatives per topic")
-    repair_policy(config)
+    resolve(config)
     budget = RunBudget(config)
     load_environment(config)
     state_dir = Path(config["state_dir"]).expanduser().resolve()
@@ -61,7 +48,7 @@ def run(config, run_locked, *, dry_run=False, limit=3, seed=None):
         except BlockingIOError:
             return {"status": "skipped_overlap"}
         return run_locked(
-            config, state_dir, dry_run=dry_run, limit=limit, seed=seed, budget=budget
+            config, state_dir, dry_run=dry_run, limit=limit, budget=budget
         )
     finally:
         os.close(lock)
@@ -107,25 +94,23 @@ def main(run):
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Prepare and triage only; no repair agents or GitHub writes",
+        help="Rank findings and write a private preview",
     )
     parser.add_argument("--limit", type=int, choices=(1, 2, 3), default=3)
-    parser.add_argument("--seed", type=int)
     args = parser.parse_args()
 
     try:
         config = read_json(args.config)
         if args.input:
             config["input"] = str(args.input.resolve())
-        result = run(config, dry_run=args.dry_run, limit=args.limit, seed=args.seed)
+        result = run(config, dry_run=args.dry_run, limit=args.limit)
         print(encode(redact(result)))
         if result["status"] in (
-            "partial_failure",
             "collection_incomplete",
             "discovery_incomplete",
             "triage_incomplete",
         ):
-            raise ValueError("Weekly run incomplete; inspect weekly-report.json")
+            raise ValueError("Discovery incomplete; inspect triage-report.json")
     except Exception:
         callback("FAILED")
         raise

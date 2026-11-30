@@ -1,12 +1,11 @@
 import hashlib
 import json
 import re
-import uuid
 
-from backlog import event_markers
-from common import encode, redact, write_json
-from github_io import command, github_pages, repository_private
-from repair_policy import permits
+from backlog import IDENTITY, event_markers, identity
+from common import encode, replace_json
+from github_io import WORK_URL, command, github_pages, safe_work_link
+from repository_scope import permits
 
 
 def matching(topic, existing):
@@ -37,110 +36,97 @@ def matching(topic, existing):
             return sorted(selected)
 
 
-def comment(topic, existing, records, issue, output, policy=None):
-    targets = matching(topic, existing)
-    allowed = {item["url"] for item in existing}
-    if not targets or not set(targets) <= allowed:
-        raise ValueError("Recurrence must reference discovered issues or PRs")
-    if policy and any(
-        not permits(policy, "/".join(target.split("/")[3:5])) for target in targets
-    ):
-        raise ValueError("Recurrence target outside customer_stack repair scope")
+def comment(topic, targets, records, issue, output, policy, scope):
     events = sorted(set(topic["representative_event_ids"]))
-    by_id = {row["event"]["id"]: row for row in records}
-    selected = [by_id[identifier] for identifier in events]
-    evidence = []
-    for row in selected:
-        event = row["event"]
-        identifier, trace = (
-            str(uuid.UUID(event["id"])),
-            str(uuid.UUID(event["trace_id"])),
-        )
-        evidence.append(f"- Signal event `{identifier}`; trace `{trace}`.")
-    brief = issue.value["html_url"]
-    if brief is not None and not re.fullmatch(
-        r"https://github.com/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*", brief
-    ):
-        raise ValueError("Invalid weekly evidence issue URL")
-    artifact = issue.artifact(
+    reference = issue.artifact(
         "recurrence-evidence.json",
         {
             "topic": topic,
-            "records": selected,
-            "related_work": targets,
-            "triage_issue": brief,
+            "records": [row for row in records if row["event"]["id"] in events],
+            "related_work": [target["url"] for target in targets],
+            "triage_issue": issue.value["html_url"],
         },
-    )
-    names = {
-        "/".join(url.split("/")[3:5]) for url in targets + ([brief] if brief else [])
-    }
-    visibility = {
-        name: True if issue.preview else repository_private(name, command)
-        for name in names
-    }
-    receipts = []
+    )["reference"]
+    visibility, receipts = {}, []
+    weekly = issue.value["html_url"]
     for target in targets:
-        match = re.fullmatch(
-            r"https://github.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([1-9][0-9]*)",
-            target,
-        )
-        if match is None:
-            raise ValueError("Invalid tracked work URL")
-        origin_private = visibility[match[1]]
-        links = [
-            url
-            for url in targets
-            if origin_private or not visibility["/".join(url.split("/")[3:5])]
-        ]
-        safe_brief = (
-            brief
-            if brief
-            and (origin_private or not visibility["/".join(brief.split("/")[3:5])])
-            else None
-        )
-        body = (
-            "Weekly triage identified new findings matching the problem tracked here. "
-            "The problem may still be occurring; these findings are investigation leads, not proof of a regression or of an ineffective fix. "
-            "Triage recorded this evidence without starting a repair.\n\n"
-            + "\n".join(evidence)
-            + (
-                f"\n\n[Current triage and private-data access instructions]({safe_brief}). "
-                if safe_brief
-                else "\n\nFull context and access details remain in the private evidence index. "
-            )
-            + f"Private evidence reference: `{artifact['reference']}` (read with `read_issue_artifact`). "
-            + "Raw inputs, original Signals and logs remain private.\n\nRelated work: "
-            + ", ".join(links)
-        )
-        if redact(body) != body or len(body) > 60000:
-            raise ValueError("Unsafe or oversized recurrence comment")
-        marker = (
-            "<!-- automation-improvement-recurrence: "
-            + hashlib.sha256(encode([target, events]).encode()).hexdigest()
-            + " -->"
-        )
-        receipt = {"target": target, "url": None, "preview": issue.preview}
-        if not issue.preview:
-            endpoint = f"repos/{match[1]}/issues/{match[2]}/comments"
-            comments = github_pages(endpoint + "?per_page=100", command)
-            found = next((c for c in comments if marker in c.get("body", "")), None)
-            if found is None:
-                path = output / (hashlib.sha256(marker.encode()).hexdigest() + ".json")
-                if not path.exists():
-                    write_json(path, {"body": marker + "\n\n" + body})
-                found = json.loads(
-                    command(
-                        [
-                            "gh",
-                            "api",
-                            "--method",
-                            "POST",
-                            endpoint,
-                            "--input",
-                            str(path),
-                        ]
-                    )
+        url = target["url"]
+        match = WORK_URL.fullmatch(url)
+        if not match or match[4] or not permits(policy, match[1]):
+            raise ValueError("Recurrence target is outside the discovery scope")
+        repository, _, number, _ = match.groups()
+        endpoint = f"repos/{repository}/issues/{number}"
+        current = json.loads(command(["gh", "api", endpoint]))
+        current_body = current.get("body") or ""
+        current_item = {"kind": target["kind"], "body": current_body}
+        if (
+            current["html_url"].casefold() != url.casefold()
+            or current_body.lstrip().startswith(
+                (
+                    "<!-- automation-improvement-triage:",
+                    "<!-- automation-improvement-epic:",
                 )
-            receipt["url"] = found["html_url"]
-        receipts.append(receipt)
+            )
+            or (IDENTITY.search(current_body) and not identity(current_item, scope))
+        ):
+            raise ValueError("Recurrence destination changed since discovery")
+        marker = hashlib.sha256(encode([url, events]).encode()).hexdigest()
+        first_line = f"<!-- automation-improvement-recurrence: {marker} -->"
+        links = [
+            item["url"]
+            for item in targets
+            if item["url"] != url
+            and safe_work_link(repository, item["url"], visibility)
+        ]
+        body = (
+            f"{first_line}\n\n## Automation improvement recurrence\n\n"
+            f"Discovery matched {len(events)} new finding(s) to this work. These are investigation leads."
+        )
+        if safe_work_link(repository, weekly, visibility):
+            body += f"\n\n[Weekly discovery summary]({weekly})."
+        if repository.casefold() == issue.repository.casefold():
+            body += f" Private evidence reference: `{reference}`."
+        if links:
+            body += "\n\nRelated work: " + ", ".join(links)
+        comments = github_pages(endpoint + "/comments?per_page=100", command)
+        found = next(
+            (
+                row
+                for row in comments
+                if row.get("body", "").splitlines()[:1] == [first_line]
+            ),
+            None,
+        )
+        if found is None:
+            path = output / (marker + ".json")
+            replace_json(path, {"body": body})
+            created = json.loads(
+                command(
+                    [
+                        "gh",
+                        "api",
+                        "--method",
+                        "POST",
+                        endpoint + "/comments",
+                        "--input",
+                        str(path),
+                    ]
+                )
+            )
+            found = json.loads(
+                command(
+                    ["gh", "api", f"repos/{repository}/issues/comments/{created['id']}"]
+                )
+            )
+        link = WORK_URL.fullmatch(found.get("html_url") or "")
+        if (
+            not link
+            or link[1].casefold() != repository.casefold()
+            or link[2] != match[2]
+            or link[3] != number
+            or link[4] != str(found["id"])
+            or found.get("body", "").splitlines()[:1] != [first_line]
+        ):
+            raise ValueError("GitHub did not confirm the recurrence comment")
+        receipts.append({"target": url, "url": found["html_url"]})
     return receipts

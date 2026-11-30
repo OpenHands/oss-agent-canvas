@@ -10,7 +10,7 @@ from backlog import (
 )
 from common import redact
 from github_io import command, github_pages, repository_private, work_item
-from repair_policy import permits, resolve
+from repository_scope import permits, resolve
 from topic_issue import TopicIssue
 
 EPIC = "<!-- automation-improvement-epic:"
@@ -81,14 +81,14 @@ def issue_line(item):
     return rank, f"- [{item['repository']}#{number}]({item['url']}) {title}{suffix}"
 
 
-def refresh(config, state_dir, state, output, weekly=None):
+def refresh(config, state_dir, state, output, weekly_url=None):
     home = config["repository"]
     try:
         scope = namespace(config, state_dir)
         issues, unverified = open_issues(config, scope, state)
         items = "\n".join(line for _, line in sorted(map(issue_line, issues)))
         items = items or "There are no open improvement issues."
-        latest = ISSUE_URL.fullmatch((weekly or {}).get("url") or "")
+        latest = ISSUE_URL.fullmatch(weekly_url or "")
         if latest and latest[1].casefold() != home.casefold():
             latest = None
         summary = f"[Latest triage summary]({latest[0]})" if latest else ""
@@ -108,20 +108,21 @@ def refresh(config, state_dir, state, output, weekly=None):
         url = epic.value["html_url"]
         if epic.value["state"] != "open":
             return {"status": "closed", "url": url}
-        epic.update_block("epic-issues", items)
+        blocks = {"epic-issues": items}
         if latest:
-            epic.update_block("epic-latest", summary)
-            if "<!-- triage-epic:start -->" in (weekly.get("body") or ""):
-                weekly_issue = TopicIssue(
-                    home,
-                    output / "summary",
-                    evidence_dir,
-                    {"number": int(latest[2])},
-                    [],
-                )
-                weekly_issue.update_block(
-                    "triage-epic", f"[Open improvement issues]({url})"
-                )
+            blocks["epic-latest"] = summary
+        epic.update_blocks(blocks)
+        if latest:
+            weekly_issue = TopicIssue(
+                home,
+                output / "summary",
+                evidence_dir,
+                {"number": int(latest[2])},
+                [],
+            )
+            weekly_issue.update_block(
+                "triage-epic", f"[Open improvement issues]({url})"
+            )
         result = {"status": "refreshed", "url": url, "open_issues": len(issues)}
         if unverified:
             result.update(

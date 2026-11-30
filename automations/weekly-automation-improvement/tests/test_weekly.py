@@ -2,121 +2,9 @@ import copy
 import json
 import uuid
 import pytest
-from test_support import arguments
-from github_io import command
-from test_support import EVENT, SIGNAL, frozen
-import sources
+from test_support import SIGNAL, frozen
 import triage_workflow as weekly
 import workflow_runtime
-from events import collect_events
-from flow1 import findings
-
-
-class EventClient:
-    def __init__(self, tmp_path, rows, owners=1):
-        self.args = arguments(tmp_path, signal_id=SIGNAL)
-        self.value = frozen()
-        self.rows = rows
-        self.owners = owners
-        self.measurements = []
-
-    def request(self, url):
-        return (
-            self.value["flow1_signal"]
-            if "/signals/" in url
-            else self.value["flow1_profile"]
-        )
-
-    base = "https://example.test"
-
-    def query(self, sql):
-        if "FROM signal_runs" in sql:
-            return self.rows
-        case = self.value["samples"][0]
-        return [
-            {
-                key: case[key]
-                for key in (
-                    "conversation_id",
-                    "automation_id",
-                    "run_id",
-                    "automation_name",
-                )
-            }
-        ] * self.owners
-
-    def load_sample(self, case):
-        case.update(copy.deepcopy(self.value["samples"][0]))
-
-    def load_flow1(self, case, definition):
-        pass
-
-
-def test_events_select_findings_and_report_failed_and_clean_runs(tmp_path):
-    run = frozen()["samples"][0]["flow1_runs"][0]
-    clean = run | {
-        "run_id": str(uuid.UUID(int=90)),
-        "trace_id": str(uuid.UUID(int=91)),
-        "event_id": str(uuid.UUID(int=0)),
-    }
-    failed = clean | {
-        "run_id": str(uuid.UUID(int=92)),
-        "trace_id": str(uuid.UUID(int=93)),
-        "status": "FAILED",
-    }
-    client = EventClient(tmp_path, [run, clean, failed])
-    value = collect_events(client, set())
-    assert value["selection"]["selected_event_ids"] == [EVENT]
-    assert value["selection"]["unit"] == "unhandled_signal_event"
-    assert value["signal_run_summary"]["completed_no_event"] == 1
-    assert value["signal_run_summary"]["statuses"]["FAILED"] == 1
-
-
-def test_handled_or_superseded_events_are_not_selected(tmp_path):
-    run = frozen()["samples"][0]["flow1_runs"][0]
-    newer_failure = run | {
-        "run_id": str(uuid.UUID(int=90)),
-        "status": "FAILED",
-        "updated_at": "2026-10-23T00:00:00Z",
-    }
-    value = collect_events(EventClient(tmp_path, [run, newer_failure]), set())
-    assert value["samples"] == []
-    second = tmp_path / "second"
-    second.mkdir()
-    value = collect_events(EventClient(second, [run]), {EVENT})
-    assert value["selection"]["population_size"] == 0
-
-
-def test_ambiguous_ownership_is_recorded_without_replacement(tmp_path):
-    run = frozen()["samples"][0]["flow1_runs"][0]
-    value = collect_events(EventClient(tmp_path, [run], owners=2), set())
-    assert value["selection"]["selected_event_ids"] == [EVENT]
-    assert value["samples"] == []
-    assert value["collection_errors"][0]["event_id"] == EVENT
-
-
-def test_selected_event_does_not_require_analysis_of_unselected_context_trace():
-    value = frozen()
-    case = value["samples"][0]
-    original = case["trace_ids"][0]
-    other = str(uuid.UUID(int=80))
-    case["flow1_required_trace_ids"] = [original]
-    case["selected_event_ids"] = [EVENT]
-    case["trace_ids"].append(other)
-    case["spans"].append(
-        case["spans"][0]
-        | {
-            "ref": "s2",
-            "span_id": str(uuid.UUID(int=81)),
-            "trace_id": other,
-            "end_time": "2026-10-24T00:00:00Z",
-        }
-    )
-    case["flow1_trace_sessions"].append(
-        {"trace_id": other, "conversation_ids": [case["conversation_id"]]}
-    )
-    result, _ = findings(value, case)
-    assert result["finding_event_ids"] == [EVENT]
 
 
 def record(number=1, automation=1, conversation=None):
@@ -192,20 +80,6 @@ def test_handled_and_superseded_findings_leave_backlog():
     assert not state["backlog"]
 
 
-def test_repository_index_includes_plugins_without_symlinks(tmp_path):
-    command(["git", "init", "-q"], tmp_path)
-    command(["git", "config", "user.name", "Test"], tmp_path)
-    command(["git", "config", "user.email", "test@example.test"], tmp_path)
-    directory = tmp_path / "plugins/reviewer/scripts"
-    directory.mkdir(parents=True)
-    (directory / "worker.py").write_text("print(42)\n")
-    (directory / "linked.py").symlink_to("worker.py")
-    command(["git", "add", "."], tmp_path)
-    command(["git", "commit", "-qm", "plugin"], tmp_path)
-    index = sources.repository_index(tmp_path, "HEAD")
-    assert set(index["plugins/reviewer"]) == {"scripts/worker.py"}
-
-
 @pytest.mark.parametrize(
     "previous,rate,patch_count",
     [(5, 50, 1), (50, 50, 0), (50, None, 1), (None, None, 0)],
@@ -268,18 +142,10 @@ def test_laminar_sdk_uses_reachable_http_transport(monkeypatch):
 @pytest.mark.parametrize(
     "name,value",
     [
-        ("max_topics_per_run", 0),
-        ("max_topics_per_run", True),
-        ("max_topics_per_run", "10"),
-        ("repair_concurrency", -1),
-        ("validation_sample_size", False),
-        ("max_repair_attempts", 0),
-        ("max_repair_attempts", True),
-        ("max_repair_attempts", "2"),
-        ("review_agent_profile", "not/a/profile"),
-        ("max_prs_per_run", 10),
-        ("repair_scope", "anywhere"),
-        ("repair_scope", None),
+        ("triage_agent_profile", "not/a/profile"),
+        ("work_scope", "anywhere"),
+        ("work_scope", None),
+        ("isolated_validation", "false"),
         ("repositories", []),
     ],
 )
@@ -290,7 +156,7 @@ def test_invalid_top_level_config_fails_before_access(name, value, monkeypatch):
         lambda c: pytest.fail("access before validation"),
     )
     with pytest.raises(ValueError):
-        weekly.run({name: value})
+        weekly.run({"repository": "Example/automation", name: value})
 
 
 def test_only_explicit_repositories_are_registered_and_missing_checkouts_are_context(
@@ -316,145 +182,25 @@ def test_only_explicit_repositories_are_registered_and_missing_checkouts_are_con
     assert "OpenHands/extensions" not in catalog
 
 
-def test_frozen_inventory_preview_never_launches_repair_or_changes_ledger(
-    tmp_path, monkeypatch
-):
-    import sys
-    from budget import RunBudget
-    from common import write_json
-
-    rows = [record()]
-    frame = tmp_path / "input.json"
-    write_json(frame, inventory(rows))
-    state_path = tmp_path / "state.json"
-    state_path.write_text('{"events":{},"topic_weeks":{},"backlog":{}}')
-    before = state_path.read_bytes()
-    config = {
-        "repository": "Example/automation",
-        "checkout": str(tmp_path),
-        "input": str(frame),
-        "project_id": str(uuid.UUID(int=1)),
-        "signal_id": SIGNAL,
-    }
-    monkeypatch.setattr(weekly, "github_auth", lambda c: None)
-    monkeypatch.setattr(weekly, "repository_catalog", lambda c: {})
-    monkeypatch.setattr(
-        weekly,
-        "collect_events",
-        lambda *a, **k: pytest.fail("must use frozen inventory"),
-    )
-    monkeypatch.setitem(sys.modules, "parallel", None)
-
-    def rank(args, records, prs, previous):
-        assert args.dry_run and records == rows
-        return [{"id": "one"}], {}
-
-    monkeypatch.setattr(weekly, "triage", rank)
-    result = weekly.run_locked(
-        config, tmp_path, dry_run=True, limit=3, seed=42, budget=RunBudget({})
-    )
-    assert result["status"] == "preview"
-    assert result["topics"][0]["status"] == "planned"
-    assert state_path.read_bytes() == before
-
-
-def test_collection_can_write_its_own_immutable_inventory(tmp_path, monkeypatch):
-    from budget import RunBudget
-    from common import write_json
-
-    config = {
-        "repository": "Example/automation",
-        "checkout": str(tmp_path),
-        "project_id": str(uuid.UUID(int=1)),
-        "signal_id": SIGNAL,
-    }
-    frame = inventory([])
-    monkeypatch.setattr(weekly, "github_auth", lambda c: None)
-    monkeypatch.setattr(weekly, "repository_catalog", lambda c: {})
-    monkeypatch.setattr(weekly, "Laminar", lambda args: args)
-
-    def collect(args, *a, **k):
-        write_json(args.output / "input.json", frame)
-        return frame
-
-    monkeypatch.setattr(weekly, "collect_events", collect)
-    result = weekly.run_locked(
-        config, tmp_path, dry_run=True, limit=3, seed=42, budget=RunBudget({})
-    )
-    assert result["status"] == "no_unhandled_findings"
-
-
-def test_explicit_retry_restores_representative_events_despite_prior_prs():
-    row = record()
-    event = row["event"]["id"]
-    state = {
-        "events": {event: {"topic_id": "prior"}},
-        "topic_weeks": {
-            "old/prior": {"topic": {"id": "prior", "representative_event_ids": [event]}}
-        },
-    }
-    prs = [{"body": "<!-- automation-improvement-event: " + event + " -->"}]
-    assert weekly.update_backlog(state, inventory([row]), prs) == []
-    assert weekly.update_backlog(state, inventory([row]), prs, ["prior"]) == [row]
-
-
-def test_explicit_retry_uses_prior_pr_markers_without_local_history():
-    row = record()
-    event = row["event"]["id"]
-    state = {"events": {}}
-    prs = [
-        {
-            "body": "<!-- automation-improvement-topic: prior -->\n"
-            + "<!-- automation-improvement-event: "
-            + event
-            + " -->"
-        }
+@pytest.mark.parametrize("status", ["FAILED", "COMPLETED", "PROCESSING"])
+def test_older_inventory_cannot_revive_a_superseded_finding(tmp_path, status):
+    old = record()
+    state, history = {"events": {}}, tmp_path / "history.sqlite3"
+    assert weekly.update_backlog(state, inventory([old]), [], history) == [old]
+    newer = inventory([])
+    newer["latest_runs"] = [
+        old["run"]
+        | {"status": status, "event_id": None, "updated_at": "2026-12-01T00:00:00Z"}
     ]
-    assert weekly.update_backlog(state, inventory([row]), prs) == []
-    assert weekly.update_backlog(state, inventory([row]), prs, ["other"]) == []
-    assert weekly.update_backlog(state, inventory([row]), prs, ["prior"]) == [row]
+    assert weekly.update_backlog(state, newer, [], history) == []
+    assert weekly.update_backlog(state, inventory([old]), [], history) == []
 
 
-def test_isolated_validation_does_not_pass_old_outputs_to_triage(tmp_path, monkeypatch):
-    from budget import RunBudget
-    from common import write_json
-
-    frame = tmp_path / "input.json"
-    write_json(frame, inventory([record()]))
-    write_json(
-        tmp_path / "state.json",
-        {
-            "events": {},
-            "topic_weeks": {
-                "old/topic": {
-                    "topic": {"id": "old"},
-                    "status": "reviewed",
-                    "resources": [{"url": "old-validation-issue"}],
-                }
-            },
-        },
-    )
-    config = {
-        "repository": "Example/source",
-        "checkout": str(tmp_path),
-        "project_id": str(uuid.UUID(int=1)),
-        "signal_id": SIGNAL,
-        "input": str(frame),
-        "isolated_validation": True,
-    }
-    monkeypatch.setattr(weekly, "github_auth", lambda c: None)
-    monkeypatch.setattr(weekly, "repository_catalog", lambda c: {"Example/source": {}})
-    monkeypatch.setattr(weekly, "existing_work", lambda r: pytest.fail("Read old PRs"))
-    monkeypatch.setattr(weekly, "backlog_work", lambda r: [])
-    calls = []
-
-    def triage(args, rows, prs, previous):
-        calls.append((args.isolated_validation, prs, previous))
-        return [], {}
-
-    monkeypatch.setattr(weekly, "triage", triage)
-    result = weekly.run_locked(
-        config, tmp_path, dry_run=True, limit=3, seed=1, budget=RunBudget({})
-    )
-    assert result["status"] == "preview"
-    assert calls == [(True, [], [])]
+def test_completed_finding_wins_over_tied_progress_in_either_order(tmp_path):
+    old = record()
+    state, history = {"events": {}}, tmp_path / "history.sqlite3"
+    frame = inventory([old])
+    frame["latest_runs"].append(old["run"] | {"status": "PROCESSING", "event_id": None})
+    assert weekly.update_backlog(state, frame, [], history) == [old]
+    frame["latest_runs"].reverse()
+    assert weekly.update_backlog(state, frame, [], history) == [old]

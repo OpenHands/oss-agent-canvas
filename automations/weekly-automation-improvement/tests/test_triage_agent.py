@@ -7,7 +7,7 @@ from test_support import arguments
 from budget import RunBudget
 from common import write_json
 from test_support import install_sdk
-from test_topic_issue import GitHub
+from test_triage import topic
 from test_weekly import inventory, record
 import topic_issue
 import triage
@@ -26,8 +26,9 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
     write_json(frame, inventory(rows))
     output = tmp_path / "run" / "triage"
     output.mkdir(parents=True)
-    github = GitHub(private=False)
-    monkeypatch.setattr(topic_issue, "command", github)
+    monkeypatch.setattr(
+        topic_issue, "command", lambda *a: pytest.fail("Rank must not write to GitHub")
+    )
     monkeypatch.delenv("LMNR_PROJECT_API_KEY", raising=False)
 
     def execute(workspace):
@@ -37,9 +38,7 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
         brief = json.loads(capsys.readouterr().out)
         assert "Prepared 2 findings across 2 automations" in brief["content"]
         assert "PRIVATE ORIGINAL OBSERVATION" not in brief["content"]
-        reference = re.search(
-            r"\| evidence-index.json \| `([^`]+)`", github.comments[0]["body"]
-        )[1]
+        reference = re.search(r"catalog `([^`]+)`", brief["content"])[1]
         triage_agent.evidence(
             context, "read_issue_artifact", {"reference": reference, "offset": 0}
         )
@@ -55,16 +54,7 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
         (root / "result.json").write_text(
             json.dumps(
                 {
-                    "topics": [
-                        {
-                            "key": "one-issue",
-                            "title": "One focused issue",
-                            "priority": 1,
-                            "reason": "Repeated actionable failure",
-                            "representative_event_refs": ["e1"],
-                            "existing_work_urls": [],
-                        }
-                    ],
+                    "topics": [topic("e1", "one-issue", 1)],
                     "no_action_reason": "",
                 }
             )
@@ -79,7 +69,11 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
         checkout=str(tmp_path),
         state_dir=str(tmp_path / "state"),
         triage_week="2026-W44",
-        dry_run=False,
+        run_id="run",
+        repositories={},
+        work_scope={},
+        isolated_validation=False,
+        topic_namespace="shared",
         inventory_path=str(frame),
         evidence_location="Authenticated worker",
     )
@@ -89,21 +83,16 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
             triage.triage(args, rows, [])
         assert not (output / "triage-result.json").exists()
     else:
-        plans, context = triage.triage(args, rows, [])
-        assert len(plans) == 1 and plans[0]["priority"] == 1
-        assert (
-            context["triage_issue"]["url"]
-            == "https://github.com/Example/source/issues/1"
-        )
+        plan = triage.triage(args, rows, [])
+        assert plan["updates"][0]["topic"]["priority"] == 1
+        assert "Private ranking receipt" in plan["brief_body"]
+        assert "PRIVATE ORIGINAL OBSERVATION" not in plan["brief_body"]
     assert args.budget.cost == 0.12
     assert captured["llm"]["model"] == "openai/gpt-6-luna"
     assert captured["instance"].max_budget_per_run == 2
     assert captured["conversation"]["max_iteration_per_run"] == 40
-    assert "Start at issue" in captured["prompt"]
+    assert "Start with the private brief" in captured["prompt"]
     assert captured["closed"]
-    assert "PRIVATE ORIGINAL OBSERVATION" not in json.dumps(
-        github.issues + github.comments
-    )
     measurement = json.loads((output / "triage-agent/measurement.json").read_text())
     assert measurement["role"] == "triage"
     assert (output / "triage-issue.json").exists()
@@ -124,53 +113,3 @@ def test_raw_triage_reads_reject_other_automations_before_contacting_laminar(tmp
         triage_agent.evidence(
             context, "search_runs", {"classification": "all", "offset": 0}, "foreign"
         )
-
-
-def test_weekly_issue_updates_within_run_but_new_run_creates_fresh_issue(
-    tmp_path, monkeypatch
-):
-    github = GitHub(private=False)
-    monkeypatch.setattr(topic_issue, "command", github)
-    rows = [record()]
-    frame = tmp_path / "first-inventory.json"
-    write_json(frame, inventory(rows))
-    args = arguments(
-        tmp_path / "run1" / "triage",
-        repository="Example/source",
-        state_dir=str(tmp_path / "state"),
-        triage_week="2026-W44",
-        run_id="first-run",
-        dry_run=False,
-        inventory_path=str(frame),
-        evidence_location=None,
-    )
-    context, _, prepared = triage.prepare(rows, [], [])
-    first = triage_agent.prepare_issue(args, context, prepared)
-    github.issues[0]["body"] += "\nHuman note: preserve this context."
-    rows.append(record(2, automation=2))
-    frame = tmp_path / "second-inventory.json"
-    write_json(frame, inventory(rows))
-    args.output = tmp_path / "run2" / "triage"
-    args.inventory_path = str(frame)
-    context, _, prepared = triage.prepare(rows, [], [])
-    second = triage_agent.prepare_issue(args, context, prepared)
-    assert second.value["html_url"] == first.value["html_url"]
-    assert len(github.issues) == 1 and len(github.comments) == 2
-    assert "Prepared 2 findings across 2 automations" in second.value["body"]
-    assert "Human note: preserve this context" in second.value["body"]
-    assert (
-        "may span automations and repositories, including the SDK"
-        in second.value["body"]
-    )
-    github.issues[0]["state"] = "closed"
-    args.output = tmp_path / "run3" / "triage"
-    with pytest.raises(ValueError, match="closed"):
-        triage_agent.prepare_issue(args, context, prepared)
-    assert len(github.comments) == 2
-    old_body = github.issues[0]["body"]
-    args.run_id = "second-run"
-    fresh = triage_agent.prepare_issue(args, context, prepared)
-    assert fresh.value["html_url"] != first.value["html_url"]
-    assert len(github.issues) == 2
-    assert github.issues[0]["body"] == old_body
-    assert github.issues[0]["state"] == "closed"

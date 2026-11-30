@@ -25,16 +25,6 @@ class RunBudget:
         self.cost, self.requests, self.unknown = 0.0, 0, 0
         self.reason = None
 
-    @classmethod
-    def restore(cls, snapshot, saved_at):
-        budget = cls(snapshot)
-        budget.started -= snapshot["elapsed_seconds"] + max(0, time.time() - saved_at)
-        budget.cost = snapshot["reported_inference_cost_usd"]
-        budget.requests = snapshot["requests"]
-        budget.unknown = snapshot["unknown_cost_requests"]
-        budget.reason = snapshot["stop_reason"]
-        return budget
-
     def check(self):
         if self.unknown:
             self.reason = "inference_cost_unknown"

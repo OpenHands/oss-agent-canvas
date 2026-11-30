@@ -1,4 +1,3 @@
-import copy
 import json
 import uuid
 
@@ -34,6 +33,12 @@ def topic(reference, key="publication-payload", priority=2):
         "reason": "Repeated supported workflow defect",
         "representative_event_refs": [reference],
         "existing_work_urls": [],
+        "brief": {
+            "problem": "The workflow can accept an incomplete publication.",
+            "example": "A blank comment was treated as a successful result.",
+            "prevention": "Compare the response with the intended submission.",
+            "validation": "Check an empty submission and a normal submission.",
+        },
     }
 
 
@@ -47,13 +52,12 @@ def test_global_preparation_retains_examples_full_records_and_prior_outcomes():
             "reason": "No supported fix",
         }
     ]
-    context, references, prepared = triage.prepare(records, [], previous, ["prior"])
+    context, references, prepared = triage.prepare(records, [], previous)
     assert len(context["automations"]) == 2
     assert context["groups"][0]["affected_conversations"] == 2
     assert len(context["event_catalog"]) == 3 and len(prepared) == 3
     assert prepared[0]["event_ref"] == "e1"
     assert context["previous_attempts"] == previous
-    assert context["explicit_retry_topics"] == previous
     assert references["events"]["e3"] == records[2]["event"]["id"]
 
 
@@ -62,11 +66,7 @@ def test_luna_agent_returns_a_globally_sorted_scoped_plan(tmp_path, monkeypatch)
 
     records = [record(1), record(2, automation=2)]
     calls = []
-    issue = SimpleNamespace(
-        record=lambda *a: None,
-        update_block=lambda *a: None,
-        refresh=lambda: {"url": "https://example.test/triage"},
-    )
+    issue = SimpleNamespace(value={"body": "Private preparation brief"})
 
     def agent(args, context, prepared, schema):
         calls.append(context)
@@ -81,11 +81,23 @@ def test_luna_agent_returns_a_globally_sorted_scoped_plan(tmp_path, monkeypatch)
         )
 
     monkeypatch.setattr(triage, "rank", agent)
-    plans, aggregation = triage.triage(arguments(tmp_path), records, [])
+    plan = triage.triage(
+        arguments(
+            tmp_path,
+            repository="Example/source",
+            repositories={},
+            work_scope={},
+            isolated_validation=False,
+            topic_namespace="shared",
+        ),
+        records,
+        [],
+    )
+    plans = [update["topic"] for update in plan["updates"]]
     assert [p["priority"] for p in plans] == [0, 3]
     assert plans[0]["automation_id"] == records[1]["owner"]["automation_id"]
     assert len(calls) == 1
-    assert aggregation["triage_issue"]["url"] == "https://example.test/triage"
+    assert plan["brief_body"] == issue.value["body"]
 
 
 @pytest.mark.parametrize(
@@ -215,26 +227,13 @@ def test_summary_collection_covers_all_events_without_loading_trajectories(tmp_p
         def load_sample(self, sample):
             pytest.fail("Inventory must not hydrate trajectories")
 
-    result = collect_events(Client(), set(), aggregate=True)
+    result = collect_events(Client())
     assert len(result["events"]) == 4
-    assert result["samples"] == []
-    assert result["selection"]["method"] == "all_unhandled_events"
+    assert result["selection"]["method"] == "all_persisted_findings"
     assert result["selection"]["sample_size"] == 4
     assert not result["collection_errors"]
     assert set(result["flow1_definitions"]) == {"1", "2"}
     assert all(item["definition"]["version"] == 1 for item in result["events"])
-
-
-def test_replay_can_use_persisted_definition_after_sampling_change():
-    from test_support import frozen
-    from flow1 import findings
-
-    value = frozen()
-    case = value["samples"][0]
-    case["flow1_signal"] = copy.deepcopy(value["flow1_signal"])
-    value["flow1_signal"]["version"] += 1
-    result, _ = findings(value, case)
-    assert len(result["findings"]) == 1
 
 
 def test_empty_signatures_do_not_merge_unrelated_findings():

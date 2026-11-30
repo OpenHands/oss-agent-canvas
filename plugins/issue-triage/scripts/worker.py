@@ -155,6 +155,8 @@ class IssueTriage(GitHubRepository):
         body = (issue.get("body") or "").lstrip()
         if "automation-improvement" in labels or body.startswith(
             (
+                "<!-- automation-improvement-backlog:",
+                "<!-- automation-improvement-epic:",
                 "<!-- automation-improvement-topic:",
                 "<!-- automation-improvement-triage:",
             )

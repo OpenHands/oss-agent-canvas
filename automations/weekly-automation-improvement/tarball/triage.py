@@ -5,14 +5,14 @@ import re
 from collections import Counter
 
 from backlog import BRIEF_FIELDS, issue_guides, safe_brief
-from common import encode, redact, timestamp, topic_id, write_json
+from common import encode, timestamp, topic_id, write_json
 from attribution import automation_ids, candidates, conversation_ids, unit
 from triage_agent import rank
 from epic import is_index
 from laminar import object_value
-from tracked_work import comment, matching
+from tracked_work import matching
 from github_io import command, work_item, IMPROVEMENT_LABEL
-from repair_policy import permits
+from repository_scope import permits
 
 TEXT = {"type": "string"}
 
@@ -53,24 +53,6 @@ TRIAGE = object_schema(
         "no_action_reason": TEXT,
     }
 )
-
-
-def definition_key(definition):
-    return hashlib.sha256(
-        encode(
-            {
-                key: definition.get(key)
-                for key in (
-                    "id",
-                    "projectId",
-                    "prompt",
-                    "structuredOutput",
-                    "model",
-                    "llmProfileId",
-                )
-            }
-        ).encode()
-    ).hexdigest()
 
 
 def group_findings(records):
@@ -182,7 +164,7 @@ def group_findings(records):
     return cards, membership
 
 
-def prepare(records, prs, previous_attempts, retry_topic_ids=()):
+def prepare(records, prs, previous_attempts):
     by_event = {record["event"]["id"]: record for record in records}
     events = {
         "e" + str(i): identifier for i, identifier in enumerate(sorted(by_event), 1)
@@ -295,9 +277,6 @@ def prepare(records, prs, previous_attempts, retry_topic_ids=()):
         ],
         "existing_work": prs,
         "previous_attempts": list(previous_attempts),
-        "explicit_retry_topics": [
-            t for t in previous_attempts if t["id"] in retry_topic_ids
-        ],
     }
     references["existing_work"] = prs
     return (
@@ -309,7 +288,7 @@ def prepare(records, prs, previous_attempts, retry_topic_ids=()):
 
 def discover_work(urls, references):
     known = {item["url"].casefold() for item in references.get("existing_work", [])}
-    policy = references.get("repair_policy")
+    policy = references.get("work_scope")
     for url in sorted(url for url in urls if url.casefold() not in known):
         match = re.fullmatch(
             r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([1-9][0-9]*)", url
@@ -347,21 +326,16 @@ def validate(result, records, references, limit):
     by_id = {record["event"]["id"]: record for record in records}
     events = references["events"]
     seen_events, seen_topics, plans = set(), set(), []
-    extra_fields = {"brief"} if references.get("publish_backlog") else set()
     for position, topic in enumerate(result["topics"]):
-        if (
-            not isinstance(topic, dict)
-            or set(topic)
-            != {
-                "key",
-                "title",
-                "priority",
-                "reason",
-                "representative_event_refs",
-                "existing_work_urls",
-            }
-            | extra_fields
-        ):
+        if not isinstance(topic, dict) or set(topic) != {
+            "key",
+            "title",
+            "priority",
+            "reason",
+            "representative_event_refs",
+            "existing_work_urls",
+            "brief",
+        }:
             raise ValueError("Invalid topic fields")
         urls = topic["existing_work_urls"]
         if (
@@ -384,14 +358,13 @@ def validate(result, records, references, limit):
                 or not 1 <= len(topic[field].strip()) <= bound
             ):
                 raise ValueError("Topic needs a bounded title and explanation")
-        if extra_fields:
-            if (
-                not isinstance(topic["brief"], dict)
-                or not set(BRIEF_FIELDS) <= topic["brief"].keys()
-                or topic["brief"].keys() - set(BRIEF_FIELDS) - {"submission", "labels"}
-            ):
-                raise ValueError("Topic needs all four public brief fields")
-            safe_brief(topic)
+        if (
+            not isinstance(topic["brief"], dict)
+            or not set(BRIEF_FIELDS) <= topic["brief"].keys()
+            or topic["brief"].keys() - set(BRIEF_FIELDS) - {"submission", "labels"}
+        ):
+            raise ValueError("Topic needs all four public brief fields")
+        safe_brief(topic)
         refs = topic["representative_event_refs"]
         if (
             not isinstance(refs, list)
@@ -443,85 +416,49 @@ def validate(result, records, references, limit):
     )
 
 
-def triage(args, records, prs, completed_topics=()):
-    context, references, prepared_records = prepare(
-        records, prs, completed_topics, getattr(args, "retry_topic_ids", [])
+def triage(args, records, existing, previous=()):
+    context, references, prepared_records = prepare(records, existing, previous)
+    source = args.repositories.get(args.repository)
+    context["issue_guide_files"] = issue_guides(source)
+    references.update(
+        work_scope=args.work_scope,
+        isolated_validation=args.isolated_validation,
+        topic_namespace=args.topic_namespace,
     )
-    context["repair_policy"] = getattr(args, "repair_policy", None)
-    if getattr(args, "publish_backlog", False):
-        source = args.repositories.get(args.repository)
-        context["issue_guide_files"] = issue_guides(source)
-    references["repair_policy"] = context["repair_policy"]
-    references["isolated_validation"] = getattr(args, "isolated_validation", False)
-    references["publish_backlog"] = getattr(args, "publish_backlog", False)
-    references["topic_namespace"] = getattr(args, "topic_namespace", "shared")
-    write_json(args.output / "triage-input.json", context)
     write_json(args.output / "triage-references.json", references)
     schema = copy.deepcopy(TRIAGE)
-    schema["properties"]["topics"]["items"]["properties"]["representative_event_refs"][
-        "maxItems"
-    ] = args.limit
-    if references["publish_backlog"]:
-        fields = schema["properties"]["topics"]["items"]
-        brief = object_schema(dict.fromkeys(BRIEF_FIELDS, TEXT))
-        brief["properties"].update(
-            submission={
-                "type": "array",
-                "items": object_schema({"heading": TEXT, "text": TEXT}),
-            },
-            labels={"type": "array", "items": TEXT},
-        )
-        fields["properties"]["brief"] = brief
-        fields["required"].append("brief")
+    fields = schema["properties"]["topics"]["items"]
+    fields["properties"]["representative_event_refs"]["maxItems"] = args.limit
+    brief = object_schema(dict.fromkeys(BRIEF_FIELDS, TEXT))
+    brief["properties"].update(
+        submission={
+            "type": "array",
+            "items": object_schema({"heading": TEXT, "text": TEXT}),
+        },
+        labels={"type": "array", "items": TEXT},
+    )
+    fields["properties"]["brief"] = brief
+    fields["required"].append("brief")
+
     result, measurement, issue = rank(args, context, prepared_records, schema)
-    ranked = validate(result, records, references, args.limit)
-    plans, tracked = [], []
-    for topic in ranked:
-        urls = matching(topic, prs)
-        if not urls:
-            plans.append(topic)
-            continue
-        update = {"topic": topic, "existing_work_urls": urls}
-        try:
-            update["comments"] = comment(
-                topic,
-                prs,
-                records,
-                issue,
-                args.output / "recurrences",
-                policy=getattr(args, "repair_policy", None),
-            )
-            update["status"] = (
-                "recurrence_preview" if issue.preview else "recurrence_recorded"
-            )
-        except Exception as error:
-            update.update(status="recurrence_pending", error=redact(str(error))[:1000])
-        tracked.append(update)
-    queue = "\n".join(
-        f"- **P{topic['priority']}: {topic['title']}**" for topic in plans
-    )
-    issue.update_block(
-        "triage-plan",
-        f"Identified {len(plans)} new investigation topics and {len(tracked)} recurrences. GitHub topic issues hold readiness and priority.\n\n{queue}",
-    )
-    issue.record(
-        "Attempts and decisions — validated topic plan",
-        f"Validated {len(plans)} new investigation topics. These are proposed investigations, not confirmed defects or proven repairs.",
+    topics = validate(result, records, references, args.limit)
+    updates = [
         {
-            "ranked-topics.json": plans,
-            "tracked-topics.json": tracked,
-            "triage-references.json": references,
-        },
-    )
-    aggregation = context | {
-        "luna_triage": {
-            "topics": plans,
-            "no_action_reason": result["no_action_reason"],
-        },
-        "triage_measurement": measurement,
-        "triage_issue": issue.refresh(),
-        "tracked_topics": tracked,
-        "existing_work": references["existing_work"],
+            "topic": topic,
+            "existing_work_urls": matching(topic, existing),
+            "status": "planned",
+        }
+        for topic in topics
+    ]
+    targets = {url for update in updates for url in update["existing_work_urls"]}
+    plan = {
+        "updates": updates,
+        "targets": [item for item in existing if item["url"] in targets],
+        "brief_body": issue.value["body"],
+        "measurement": measurement,
     }
-    write_json(args.output / "triage-result.json", aggregation)
-    return plans, aggregation
+    write_json(
+        args.output / "triage-result.json",
+        plan | {"no_action_reason": result["no_action_reason"]},
+    )
+    return plan

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "tarball"))
-import evidence_agent
 from raw_evidence import EvidenceReader, population
 
 
@@ -86,87 +85,3 @@ def test_non_negative_frame_excludes_unscored_and_mixed_conversations():
     assert len(controls) == 1
     assert controls[0]["conversation_id"] == str(uuid.UUID(int=4))
     assert len([row for row in rows if row["classification"] == "negative"]) == 1
-
-
-def test_readonly_validation_can_request_detail_then_report(tmp_path, monkeypatch):
-    requests, reads = [], []
-    reader = SimpleNamespace(
-        schemas=[{"name": "list_spans", "parameters": {"type": "object"}}],
-        execute=lambda name, arguments: reads.append((name, arguments))
-        or {"detail": "Raw evidence"},
-    )
-
-    def respond(args, model, body, endpoint, name, **kwargs):
-        requests.append(json.loads(json.dumps(body)))
-        call = (
-            {
-                "type": "function_call",
-                "call_id": "one",
-                "name": "list_spans",
-                "arguments": '{"offset":0}',
-            }
-            if len(requests) == 1
-            else {
-                "type": "function_call",
-                "call_id": "two",
-                "name": "report",
-                "arguments": '{"proposals":[]}',
-            }
-        )
-        output = (
-            [{"type": "reasoning", "encrypted_content": "opaque-" + "A" * 128}, call]
-            if len(requests) == 1
-            else [call]
-        )
-        return {"output": output}, {
-            "seconds": 1,
-            "input_bytes": 100,
-            "reported_cost_usd": "0.01",
-        }
-
-    monkeypatch.setattr(evidence_agent, "request_model", respond)
-    args = SimpleNamespace(
-        api="responses",
-        max_output_tokens=4096,
-        effort="low",
-        evidence_reader=reader,
-        max_evidence_reads=1,
-    )
-    value, measurement = evidence_agent.investigate(
-        args, "sol", "Investigate", {}, "validation", {}, reader
-    )
-    assert value == {"proposals": []}
-    assert reads == [("list_spans", {"offset": 0})]
-    assert requests[1]["input"][-1]["type"] == "function_call_output"
-    assert requests[1]["input"][2]["encrypted_content"] == "opaque-" + "A" * 128
-    assert requests[1]["tool_choice"] == {"type": "function", "name": "report"}
-    assert measurement["evidence_reads"] == 1
-    assert measurement["reported_cost_usd"] == "0.02"
-
-
-def test_agent_cannot_exceed_its_evidence_read_budget(monkeypatch):
-    reader = SimpleNamespace(schemas=[], execute=lambda *a: {})
-    monkeypatch.setattr(
-        evidence_agent,
-        "request_model",
-        lambda *a, **k: (
-            {
-                "output": [
-                    {
-                        "type": "function_call",
-                        "name": "list_spans",
-                        "call_id": "one",
-                        "arguments": "{}",
-                    }
-                ]
-            },
-            {"seconds": 1, "input_bytes": 1, "reported_cost_usd": "0"},
-        ),
-    )
-    args = SimpleNamespace(
-        api="responses", max_output_tokens=4096, effort="low", max_evidence_reads=1
-    )
-    with pytest.raises(ValueError, match="budget exceeded"):
-        evidence_agent.investigate(
-            args, "sol", "Investigate", {}, "coordinator", {}, reader
-        )

@@ -96,7 +96,7 @@ def test_epic_reuses_issue_and_tracks_open_work_across_repositories(
     monkeypatch.setattr(topic_issue, "command", request)
     monkeypatch.setattr(epic, "github_pages", pages)
     monkeypatch.setattr(epic, "repository_private", lambda repo, _: repo == private)
-    summary = {"url": weekly["html_url"], "body": weekly["body"]}
+    summary = weekly["html_url"]
     result = epic.refresh(config, tmp_path, state, tmp_path / "first", summary)
     assert result == {
         "status": "refreshed",

@@ -112,7 +112,7 @@ def test_discovery_includes_open_human_work_and_closed_improvements_not_weekly_b
     assert "labels=automation-improvement" in calls[1]
 
 
-def test_discovery_failure_does_not_dispatch_repairs(tmp_path, monkeypatch):
+def test_discovery_failure_halts_publication(tmp_path, monkeypatch):
     frame = tmp_path / "inventory.json"
     write_json(frame, inventory([record()]))
     monkeypatch.setattr(weekly, "github_auth", lambda _: None)
@@ -135,7 +135,7 @@ def test_discovery_failure_does_not_dispatch_repairs(tmp_path, monkeypatch):
         "input": str(frame),
     }
     summary = weekly.run_locked(
-        config, tmp_path, dry_run=False, limit=3, seed=1, budget=RunBudget({})
+        config, tmp_path, dry_run=False, limit=3, budget=RunBudget({})
     )
     assert (
         summary["status"] == "discovery_incomplete" and summary["pending_events"] == 1

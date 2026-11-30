@@ -1,7 +1,11 @@
 import json
+import re
 import subprocess
 
 IMPROVEMENT_LABEL = "automation-improvement"
+WORK_URL = re.compile(
+    r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([1-9][0-9]*)(?:#issuecomment-([1-9][0-9]*))?"
+)
 
 
 def command(argv, cwd=None, strip=True, **kwargs):
@@ -36,6 +40,29 @@ def repository_private(repository, request):
     raise ValueError("Repository visibility is unavailable")
 
 
+def label_names(row):
+    return [
+        label["name"] if isinstance(label, dict) else label
+        for label in row.get("labels", [])
+    ]
+
+
+def safe_work_link(destination, url, visibility):
+    match = WORK_URL.fullmatch(url)
+    if not match:
+        return False
+    repository = match[1]
+    if repository.casefold() == destination.casefold():
+        return True
+    key = repository.casefold()
+    if key not in visibility:
+        try:
+            visibility[key] = not repository_private(repository, command)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            visibility[key] = False
+    return visibility[key]
+
+
 def work_item(row, repository):
     return {
         "url": row["html_url"],
@@ -44,6 +71,6 @@ def work_item(row, repository):
         "body": row.get("body") or "",
         "state": row["state"].upper(),
         "createdAt": row.get("created_at"),
-        "labels": [label["name"] for label in row.get("labels", [])],
+        "labels": label_names(row),
         "kind": "pull" if "pull_request" in row else "issue",
     }

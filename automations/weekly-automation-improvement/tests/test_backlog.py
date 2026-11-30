@@ -1,9 +1,8 @@
-import json
-
 import pytest
 
 import backlog
 import topic_issue
+from test_topic_issue import GitHub
 from common import read_json
 from tracked_work import matching
 
@@ -14,13 +13,14 @@ def test_topic_publish_labels_privacy_and_identity(tmp_path, monkeypatch):
         "state_dir": str(tmp_path),
         "inventory_path": "inventory.json",
         "records_path": "records.json",
-        "triage_issue": None,
+        "triage_issue": {"url": "https://github.com/Example/source/issues/9"},
         "triage_evidence_dir": "weekly",
     }
     topic = {
         "id": "a" * 20,
         "title": "Verify submitted comments",
         "priority": 1,
+        "reason": "Multiple confirmed examples affect maintainers.",
         "representative_event_ids": ["private-finding"],
         "brief": {
             "problem": "A blank comment can count as submitted.",
@@ -33,32 +33,14 @@ def test_topic_publish_labels_privacy_and_identity(tmp_path, monkeypatch):
             "labels": ["Bug"],
         },
     }
-    rows, writes = [], []
-    monkeypatch.setattr(backlog, "ensure_labels", lambda repository: {"bug": "bug"})
-    monkeypatch.setattr(
-        topic_issue,
-        "github_pages",
-        lambda endpoint, *_: [] if "/comments?" in endpoint else rows,
-    )
-
-    def request(args):
-        payload = read_json(tmp_path / "output" / "create-issue.json")
-        row = payload | {
-            "number": 1,
-            "html_url": "https://github.com/Example/source/issues/1",
-            "state": "open",
-        }
-        rows.append(row)
-        writes.append(args)
-        return json.dumps(row)
-
-    monkeypatch.setattr(topic_issue, "command", request)
+    github = GitHub()
+    monkeypatch.setattr(topic_issue, "command", github)
     for _ in range(2):
         assert backlog.publish(
-            config, context, topic, None, tmp_path / "output"
+            config, context, topic, None, tmp_path / "output", {"bug": "bug"}
         ).endswith("/1")
-    assert len(writes) == 1
-    row = rows[0]
+    assert len(github.issues) == 1
+    row = github.issues[0]
     assert row["labels"] == [
         "automation-improvement",
         backlog.TOPIC,
@@ -81,7 +63,5 @@ def test_topic_publish_labels_privacy_and_identity(tmp_path, monkeypatch):
     )
     topic["brief"]["example"] = "In PrivateOrg/private-repo the comment was empty."
     with pytest.raises(ValueError, match="public text"):
-        backlog.publish(
-            config, context, topic, None, tmp_path / "preview", preview=True
-        )
-    assert len(writes) == 1
+        backlog.safe_brief(topic)
+    assert len(github.issues) == 1
