@@ -411,12 +411,21 @@ def run_locked(config, state_dir, *, dry_run, limit, budget):
                     if complete:
                         pending.pop(scope)
                         replace_json(state_path, state)
+                recent = {
+                    url
+                    for update in summary["topics"]
+                    if update["status"]
+                    in ("topic_created", "topic_updated", "recurrence_recorded")
+                    for url in [update.get("issue_url"), *update["existing_work_urls"]]
+                    if url
+                }
                 summary["epic"] = refresh_epic(
                     config,
                     state_dir,
                     state,
                     output / "epic",
                     state.get("latest_summary", {}).get(scope),
+                    recent=recent,
                 )
                 if summary["epic"]["status"] != "refreshed":
                     summary["status"] = "triage_incomplete"

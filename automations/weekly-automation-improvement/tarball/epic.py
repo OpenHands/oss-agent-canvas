@@ -1,3 +1,4 @@
+import json
 import re
 
 from backlog import (
@@ -22,7 +23,7 @@ def is_index(body):
     return body.lstrip().startswith((EPIC, WEEKLY))
 
 
-def open_issues(config, scope, state):
+def open_issues(config, scope, state, recent):
     home = config["repository"]
     policy = resolve(config)
     known = set()
@@ -33,6 +34,13 @@ def open_issues(config, scope, state):
         known.update(resource["url"] for resource in attempt.get("resources", []))
     matches = [match for url in known if (match := ISSUE_URL.fullmatch(url))]
     urls = {match[0].casefold() for match in matches}
+    recent_by_repo = {}
+    for link in recent:
+        match = ISSUE_URL.fullmatch(link)
+        if match:
+            recent_by_repo.setdefault(match[1].casefold(), {})[link.casefold()] = match[
+                2
+            ]
     repositories = {
         repo.casefold(): repo
         for repo in (*policy["repositories"], *(m[1] for m in matches))
@@ -48,6 +56,13 @@ def open_issues(config, scope, state):
                 unverified.append(repo)
                 continue
         rows = github_pages(f"repos/{repo}/issues?state=open&per_page=100", command)
+        listed = {row["html_url"].casefold() for row in rows}
+        # GitHub issue lists can lag a confirmed create.
+        for url, number in recent_by_repo.get(key, {}).items():
+            if url not in listed:
+                rows.append(
+                    json.loads(command(["gh", "api", f"repos/{repo}/issues/{number}"]))
+                )
         for row in rows:
             item = work_item(row, repo)
             match = ISSUE_URL.fullmatch(item["url"])
@@ -81,11 +96,11 @@ def issue_line(item):
     return rank, f"- [{item['repository']}#{number}]({item['url']}) {title}{suffix}"
 
 
-def refresh(config, state_dir, state, output, weekly_url=None):
+def refresh(config, state_dir, state, output, weekly_url=None, *, recent=()):
     home = config["repository"]
     try:
         scope = namespace(config, state_dir)
-        issues, unverified = open_issues(config, scope, state)
+        issues, unverified = open_issues(config, scope, state, recent)
         items = "\n".join(line for _, line in sorted(map(issue_line, issues)))
         items = items or "There are no open improvement issues."
         latest = ISSUE_URL.fullmatch(weekly_url or "")

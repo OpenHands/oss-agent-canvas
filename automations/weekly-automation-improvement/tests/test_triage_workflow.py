@@ -134,7 +134,9 @@ def test_epic_failure_is_incomplete_and_retries_with_latest_summary(
     config, github, ranked = discovery
     with monkeypatch.context() as patch:
         patch.setattr(
-            triage_workflow, "refresh_epic", lambda *args: {"status": "refresh_failed"}
+            triage_workflow,
+            "refresh_epic",
+            lambda *args, **kwargs: {"status": "refresh_failed"},
         )
         result = triage_workflow.run(config)
     assert result["status"] == "triage_incomplete"
@@ -156,3 +158,20 @@ def test_preview_with_legacy_settings_preserves_canonical_state(discovery):
     assert not github.issues and not github.comments and not github.labels
     assert not (Path(config["state_dir"]) / "state.json").exists()
     assert not (Path(config["state_dir"]) / "signal-history.sqlite3").exists()
+
+
+def test_epic_includes_confirmed_issue_when_the_list_lags(discovery, monkeypatch):
+    config, github, _ = discovery
+    pages = epic.github_pages
+
+    def stale(endpoint, *args):
+        rows = pages(endpoint, *args)
+        if "state=open" in endpoint:
+            return [row for row in rows if backlog.TOPIC not in row["labels"]]
+        return rows
+
+    monkeypatch.setattr(epic, "github_pages", stale)
+    report = triage_workflow.run(config)
+    assert report["status"] == "published"
+    assert report["epic"]["open_issues"] == 1
+    assert github.issues[1]["html_url"] in github.issues[2]["body"]
