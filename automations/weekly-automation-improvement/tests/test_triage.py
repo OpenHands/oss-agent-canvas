@@ -67,11 +67,9 @@ def test_global_preparation_retains_examples_full_records_and_prior_outcomes():
 
 
 def test_luna_agent_returns_a_globally_sorted_scoped_plan(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
     records = [record(1), record(2, automation=2)]
     calls = []
-    issue = SimpleNamespace(value={"body": "Private preparation brief"})
+    brief = "Private preparation brief"
 
     def agent(args, context, prepared, schema):
         calls.append(context)
@@ -83,7 +81,7 @@ def test_luna_agent_returns_a_globally_sorted_scoped_plan(tmp_path, monkeypatch)
                 "no_action_reason": "",
             },
             {"backend": "openhands-sdk"},
-            issue,
+            brief,
         )
 
     monkeypatch.setattr(triage, "rank", agent)
@@ -103,7 +101,7 @@ def test_luna_agent_returns_a_globally_sorted_scoped_plan(tmp_path, monkeypatch)
     assert [p["priority"] for p in plans] == [0, 3]
     assert plans[0]["automation_id"] == records[1]["owner"]["automation_id"]
     assert len(calls) == 1
-    assert plan["brief_body"] == issue.value["body"]
+    assert plan["brief_body"] == brief
 
 
 @pytest.mark.parametrize(

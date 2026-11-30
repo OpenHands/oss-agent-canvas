@@ -118,11 +118,10 @@ def refresh(config, state_dir, state, output, weekly_url=None):
             + "\n\n## Open issues\n\n"
             + block("epic-issues", items)
         )
-        evidence_dir = state_dir / "issue-evidence" / home / "epic" / scope
         title = "Automation improvement epic"
         if config.get("isolated_validation"):
             title += " (validation)"
-        epic = TopicIssue.ensure_brief(home, output, evidence_dir, body, title)
+        epic = TopicIssue.ensure_brief(home, output, body, title)
         url = epic.value["html_url"]
         if epic.value["state"] != "open":
             return {"status": "closed", "url": url}
@@ -134,9 +133,7 @@ def refresh(config, state_dir, state, output, weekly_url=None):
             weekly_issue = TopicIssue(
                 home,
                 output / "summary",
-                evidence_dir,
                 {"number": int(latest[2])},
-                [],
             )
             weekly_issue.update_block(
                 "triage-epic", f"[Open improvement issues]({url})"

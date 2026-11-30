@@ -55,7 +55,7 @@ def discovery(tmp_path, monkeypatch):
             "recurrences": [recurrence("e1", matches)] if matches else [],
             "no_action_reason": "",
         }
-        return plan, {}, triage_agent.prepare_issue(args, context, records)
+        return plan, {}, triage_agent.prepare_brief(args, context, records)
 
     monkeypatch.setattr(triage, "rank", rank)
     return config, github, ranked
@@ -63,6 +63,7 @@ def discovery(tmp_path, monkeypatch):
 
 def test_discovery_creates_verified_topic_summary_and_epic_and_records_recurrence(
     discovery,
+    monkeypatch,
 ):
     config, github, ranked = discovery
     result = triage_workflow.run(config, limit=1)
@@ -96,12 +97,19 @@ def test_discovery_creates_verified_topic_summary_and_epic_and_records_recurrenc
     )
     assert read_json(evidence / new_ref)["previous_reference"] == old_ref
     assert (evidence / old_ref).is_file()
+    monkeypatch.setattr(
+        triage_workflow,
+        "pin_revisions",
+        lambda _: pytest.fail("No source revisions needed for an idle run"),
+    )
     assert triage_workflow.run(config)["status"] == "no_unhandled_findings"
     assert len(github.issues) == 4 and len(github.comments) == 1 and len(ranked) == 2
 
 
 @pytest.mark.parametrize("failure", ["lose_topic_response", "drop_topic_labels"])
-def test_pending_publication_is_reconciled_without_reranking(discovery, failure):
+def test_pending_publication_is_reconciled_without_reranking(
+    discovery, failure, monkeypatch
+):
     config, github, ranked = discovery
     setattr(github, failure, True)
     result = triage_workflow.run(config)
@@ -112,6 +120,11 @@ def test_pending_publication_is_reconciled_without_reranking(discovery, failure)
     state = read_json(state_path)
     assert not state["events"] and state["pending_publication"]
     assert len(github.issues) == 3
+    monkeypatch.setattr(
+        triage_workflow,
+        "pin_revisions",
+        lambda _: pytest.fail("No source revisions needed to resume publication"),
+    )
     if failure == "drop_topic_labels":
         issue = github.issues[1]
         assert issue["labels"] == []

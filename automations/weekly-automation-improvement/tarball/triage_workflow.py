@@ -111,12 +111,16 @@ def repository_catalog(config):
             raise ValueError("Invalid repository slug")
         source = {"repository": repository, "base_branch": "main"} | value
         source["checkout"] = str(Path(source["checkout"]).expanduser().resolve())
+        catalog[repository] = source
+    return catalog
+
+
+def pin_revisions(repositories):
+    for source in repositories.values():
         try:
             source["revision"] = source_revision(source)
         except Exception as error:
             source["error"] = redact(str(error))[:1000]
-        catalog[repository] = source
-    return catalog
 
 
 def existing_work(repository):
@@ -132,8 +136,6 @@ def existing_work(repository):
 
 
 def discovery_repositories(config, repositories, state):
-    if config.get("isolated_validation"):
-        return []
     names = set(repositories)
     names.update(
         resource["repository"]
@@ -231,13 +233,12 @@ def reconcile(config, plan, state, state_path, scope, eligible, labels):
     issue = TopicIssue.ensure_brief(
         repository,
         output / "summary",
-        Path(context["triage_evidence_dir"]),
         plan["brief_body"],
         f"Automation improvement triage: {plan['week']}",
     )
-    weekly = issue.context()
-    context["triage_issue"] = {"url": weekly["url"]}
-    state.setdefault("latest_summary", {})[scope] = weekly["url"]
+    weekly_url = issue.value["html_url"]
+    context["triage_issue"] = {"url": weekly_url}
+    state.setdefault("latest_summary", {})[scope] = weekly_url
     records = read_json(Path(context["records_path"]), 32_000_000)
     targets = {target["url"]: target for target in plan["targets"]}
     policy = resolve(config)
@@ -273,6 +274,7 @@ def reconcile(config, plan, state, state_path, scope, eligible, labels):
                     output / "recurrences",
                     policy,
                     scope,
+                    evidence_dir=Path(context["triage_evidence_dir"]),
                 )
             update["status"] = (
                 "topic_updated"
@@ -289,7 +291,7 @@ def reconcile(config, plan, state, state_path, scope, eligible, labels):
                 state["events"][identifier] = {
                     "topic_id": topic["id"],
                     "existing_work_urls": sorted(links),
-                    "summary_url": weekly["url"],
+                    "summary_url": weekly_url,
                     "comments": update.get("comments", []),
                 }
                 state["backlog"].pop(identifier, None)
@@ -355,11 +357,11 @@ def run_locked(config, state_dir, *, dry_run, limit, budget):
         summary["status"] = "discovery_incomplete"
     else:
         if plan is None and records:
+            pin_revisions(repositories)
             isolated = config.get("isolated_validation", False)
             args.output.mkdir(mode=0o700)
             vars(args).update(
                 repository=config["repository"],
-                checkout=config["checkout"],
                 repositories=repositories,
                 state_dir=str(state_dir),
                 triage_week=week,

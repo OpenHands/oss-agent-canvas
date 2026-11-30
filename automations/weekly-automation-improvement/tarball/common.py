@@ -104,6 +104,39 @@ def read_json(path, limit=8_000_000):
     return json.loads(data)
 
 
+def write_artifact(root, name, value):
+    value = redact(value)
+    data = json.dumps(value, ensure_ascii=False, indent=2).encode()
+    if len(data) > 32_000_000:
+        raise ValueError("Private evidence exceeds its byte budget")
+    digest = hashlib.sha256(data).hexdigest()
+    reference = digest + ".json"
+    path = root / reference
+    if path.is_symlink():
+        raise ValueError("Private evidence must be a regular file")
+    if not path.exists():
+        write_json(path, value)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError("Private evidence was modified")
+    return {"name": name, "reference": reference}
+
+
+def read_artifact(root, reference):
+    if not isinstance(reference, str) or not re.fullmatch(
+        r"[a-f0-9]{64}\.json", reference
+    ):
+        raise ValueError("Invalid evidence reference")
+    path = root / reference
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Evidence is missing from this directory")
+    if path.stat().st_size > 32_000_000:
+        raise ValueError("Evidence exceeds its byte budget")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != reference[:-5]:
+        raise ValueError("Private evidence was modified")
+    return data.decode()
+
+
 def timestamp(value):
     result = dt.datetime.fromisoformat(str(value))
     return (

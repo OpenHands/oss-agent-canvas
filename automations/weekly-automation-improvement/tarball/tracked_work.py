@@ -3,7 +3,7 @@ import json
 import re
 
 from backlog import IDENTITY, event_markers, identity
-from common import encode, replace_json
+from common import encode, replace_json, write_artifact
 from github_io import WORK_URL, command, github_pages, safe_work_link
 from repository_scope import permits
 
@@ -36,9 +36,10 @@ def matching(topic, existing):
             return sorted(selected)
 
 
-def comment(topic, targets, records, issue, output, policy, scope):
+def comment(topic, targets, records, issue, output, policy, scope, *, evidence_dir):
     events = sorted(set(topic["representative_event_ids"]))
-    reference = issue.artifact(
+    reference = write_artifact(
+        evidence_dir,
         "recurrence-evidence.json",
         {
             "topic": topic,

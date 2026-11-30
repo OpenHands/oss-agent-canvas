@@ -1,6 +1,7 @@
 import argparse
 import json
 import math
+import re
 import shlex
 import signal
 import sys
@@ -11,10 +12,9 @@ from types import SimpleNamespace
 
 from agent_runtime import AgentDeadline, create_agent
 from backlog import block
-from common import read_json, redact, write_json
+from common import read_artifact, read_json, redact, write_artifact, write_json
 from laminar import Laminar
 from raw_evidence import EvidenceReader
-from topic_issue import IssueReader, TopicIssue
 
 
 def evidence_root(args):
@@ -28,23 +28,21 @@ def evidence_root(args):
     )
 
 
-def prepare_issue(args, context, records):
-    issue = TopicIssue(
-        args.repository,
-        args.output / "issue",
+def archive(root, artifacts):
+    catalog = [write_artifact(root, name, value) for name, value in artifacts.items()]
+    return write_artifact(root, "evidence-index.json", catalog)["reference"]
+
+
+def prepare_brief(args, context, records):
+    reference = archive(
         evidence_root(args),
-        {"number": 0, "html_url": None, "body": "", "state": "open"},
-        [],
-        preview=True,
-    )
-    reference = issue.archive(
         {
             "prepared-cards.json": context,
             "signal-records.json": records,
             "laminar-inventory.json": read_json(Path(args.inventory_path), 32_000_000),
-        }
+        },
     )
-    issue.value["body"] = (
+    return (
         f"<!-- automation-improvement-triage: {args.triage_week}/{args.run_id} -->\n\n"
         f"## Findings\n\nPrepared {len(records)} findings across {len(context['automations'])} automations. "
         f"Unresolved attribution: {context['unresolved_attribution_events']} findings.\n\n"
@@ -54,14 +52,13 @@ def prepare_issue(args, context, records):
         + block("triage-epic", "")
         + f"\n\n## Evidence\n\nAuthorized workers can read the private preparation catalog `{reference}` with `read_issue_artifact`."
     )
-    return issue
 
 
 def rank(args, context, records, schema):
     from openhands.sdk import Conversation
 
-    issue = prepare_issue(args, context, records)
-    write_json(args.output / "triage-issue.json", issue.context())
+    brief = prepare_brief(args, context, records)
+    evidence_dir = evidence_root(args)
     root = args.output / "triage-agent"
     root.mkdir(mode=0o700)
     settings = {
@@ -81,9 +78,9 @@ def rank(args, context, records, schema):
     write_json(
         private,
         {
-            "issue": issue.refresh(),
+            "issue": {"body": brief},
             "repository": args.repository,
-            "issue_evidence_dir": str(issue.evidence_root),
+            "issue_evidence_dir": str(evidence_dir),
             "inventory_path": str(Path(args.inventory_path).resolve()),
             "signal_records_path": str((root / "signal-records.json").resolve()),
             "triage_references_path": str(
@@ -92,7 +89,6 @@ def rank(args, context, records, schema):
             "representative_limit": args.limit,
             "automation_ids": list(context["automations"]),
             "repositories": getattr(args, "repositories", {}),
-            "issue_comments": issue.comments if issue.preview else [],
         },
     )
     write_json(root / "output-schema.json", schema)
@@ -179,7 +175,6 @@ def rank(args, context, records, schema):
         if conversation.state.execution_status.value.upper() != "FINISHED":
             raise ValueError("OpenHands triage did not finish normally")
         result = read_json(output, 8_000_000)
-        return result, measurement, issue
     except AgentDeadline as error:
         raise TimeoutError(str(error)) from None
     finally:
@@ -208,34 +203,57 @@ def rank(args, context, records, schema):
                 artifacts["triage-agent/completions/" + path.name] = read_json(
                     path, 32_000_000
                 )
-            reference = issue.archive(artifacts)
-            issue.value["body"] += (
-                f"\n\n## Attempts and decisions\n\nPrivate ranking receipt: `{reference}`."
-            )
+            reference = archive(evidence_dir, artifacts)
         finally:
             if conversation is not None:
                 conversation.close()
+    brief += f"\n\n## Attempts and decisions\n\nPrivate ranking receipt: `{reference}`."
+    return result, measurement, brief
+
+
+def read_preparation(context, name, arguments):
+    field = "reference" if name == "read_issue_artifact" else "section"
+    if (
+        set(arguments) != {field, "offset"}
+        or type(arguments["offset"]) is not int
+        or not 0 <= arguments["offset"] <= 32_000_000
+    ):
+        raise ValueError("Invalid issue evidence request")
+    if name == "read_issue_artifact":
+        text = read_artifact(
+            Path(context["issue_evidence_dir"]), arguments["reference"]
+        )
+    else:
+        text, section = context["issue"]["body"], arguments["section"]
+        if not isinstance(section, str):
+            raise ValueError("Invalid issue section")
+        if section != "all":
+            match = re.search(rf"(?ms)^## {re.escape(section)}\n.*?(?=^## |\Z)", text)
+            if not match:
+                raise ValueError("Issue section is missing")
+            text = match[0]
+    offset = arguments["offset"]
+    end = offset + 12000
+    return redact(
+        {
+            "content": text[offset:end],
+            "total_chars": len(text),
+            "next_offset": end if end < len(text) else None,
+            "records": [],
+        }
+    )
 
 
 def evidence(path, name, arguments, automation_id=None, finding_id=None):
     value = read_json(path, 32_000_000)
-    reference = value["issue"]
     output = path.parent / "evidence" / uuid.uuid4().hex
-    issue = TopicIssue(
-        value["repository"],
-        output,
-        Path(value["issue_evidence_dir"]),
-        {
-            "number": reference["number"],
-            "html_url": reference["url"],
-            "body": reference["body"],
-            "state": "open",
-        },
-        value.get("issue_comments", []),
-        reference["url"] is None,
-    )
-    reader = None
-    if name not in ("read_issue", "read_issue_comment", "read_issue_artifact"):
+    if name in ("read_issue", "read_issue_artifact"):
+        result = read_preparation(value, name, arguments)
+        write_json(
+            output / "issue-read-001.json",
+            {"tool": name, "arguments": arguments, "result": result},
+        )
+    else:
         if finding_id is None and automation_id not in value["automation_ids"]:
             raise ValueError("Select an automation from the prepared inventory")
         inventory = read_json(Path(value["inventory_path"]), 32_000_000)
@@ -250,7 +268,8 @@ def evidence(path, name, arguments, automation_id=None, finding_id=None):
             output,
             finding_id=finding_id,
         )
-    print(json.dumps(IssueReader(reader, issue, output).execute(name, arguments)))
+        result = reader.execute(name, arguments)
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

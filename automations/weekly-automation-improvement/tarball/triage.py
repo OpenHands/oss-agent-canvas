@@ -454,7 +454,7 @@ def triage(args, records, existing, previous=()):
         topic_namespace=args.topic_namespace,
     )
     write_json(args.output / "triage-references.json", references)
-    result, measurement, issue = rank(
+    result, measurement, brief = rank(
         args, context, prepared_records, plan_schema(args.limit)
     )
     topics = validate(result, records, references, args.limit)
@@ -470,7 +470,7 @@ def triage(args, records, existing, previous=()):
     plan = {
         "updates": updates,
         "targets": [item for item in existing if item["url"] in targets],
-        "brief_body": issue.value["body"],
+        "brief_body": brief,
         "measurement": measurement,
     }
     write_json(

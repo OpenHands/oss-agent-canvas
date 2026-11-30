@@ -18,7 +18,7 @@ flowchart TD
     saved -->|Yes, publishing run| ready(["Continue to publication"])
     saved -->|No| eligible{"Any eligible findings?"}
     eligible -->|No| mode{"Dry run?"}
-    eligible -->|Yes| cards["Group findings, preserve uncertain<br/>attribution and index private evidence"]
+    eligible -->|Yes| cards["Pin source for issue guidance<br/>and index eligible findings"]
     cards --> rank["OpenHands ranks P0–P3<br/>and identifies recurrences"]
     rank --> check{"Plan valid?"}
     check -->|No| rejected(["Fail run, leave findings pending"])
@@ -56,6 +56,8 @@ records with their coverage and attribution limits. A cluster can contain
 several mechanisms, and a mechanism can span automations or clusters. The
 agent can use scoped reads to check the original evidence.
 
+Source revisions are pinned only when the agent ranks a new batch. The agent
+reads the private preparation brief and evidence directly from the worker.
 The validated plan is persisted before the worker writes to GitHub. A stable
 topic marker and recurrence receipts let it resume partial batches. GitHub
 holds the issue body and maintainer-controlled priority. Private worker state

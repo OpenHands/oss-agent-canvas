@@ -5,7 +5,7 @@ import pytest
 
 from test_support import arguments
 from budget import RunBudget
-from common import write_json
+from common import read_artifact, read_json, write_json
 from test_support import install_sdk
 from test_triage import topic
 from test_weekly import inventory, record
@@ -100,7 +100,31 @@ def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
     assert captured["closed"]
     measurement = json.loads((output / "triage-agent/measurement.json").read_text())
     assert measurement["role"] == "triage"
-    assert (output / "triage-issue.json").exists()
+    context = read_json(output / "triage-agent" / "context.json")
+    assert "Prepared 2 findings across 2 automations" in context["issue"]["body"]
+
+
+def test_private_catalog_is_complete_paged_and_scoped(tmp_path):
+    root = tmp_path / "private"
+    content = "Observation. " * 2200
+    catalog = triage_agent.archive(
+        root, {"trace.json": {"content": content, "api_key": "private-key"}}
+    )
+    reference = json.loads(read_artifact(root, catalog))[0]["reference"]
+    context = {"issue_evidence_dir": str(root)}
+    data, offset = "", 0
+    while offset is not None:
+        page = triage_agent.read_preparation(
+            context, "read_issue_artifact", {"reference": reference, "offset": offset}
+        )
+        data += page["content"]
+        offset = page["next_offset"]
+    assert json.loads(data) == {"content": content, "api_key": "[REDACTED]"}
+    with pytest.raises(ValueError, match="reference"):
+        read_artifact(root, "../foreign.json")
+    with pytest.raises(ValueError, match="modified"):
+        (root / reference).write_text("{}")
+        read_artifact(root, reference)
 
 
 def test_raw_triage_reads_reject_other_automations_before_contacting_laminar(tmp_path):

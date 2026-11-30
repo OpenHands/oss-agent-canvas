@@ -189,6 +189,7 @@ def test_only_explicit_repositories_are_registered_and_missing_checkouts_are_con
             },
         }
     )
+    weekly.pin_revisions(catalog)
     assert catalog["Example/automation"]["revision"] == "a" * 40
     assert "unavailable" in catalog["OpenHands/software-agent-sdk"]["error"]
     assert "OpenHands/extensions" not in catalog

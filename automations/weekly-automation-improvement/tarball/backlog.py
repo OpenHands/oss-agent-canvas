@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from common import redact
+from common import read_artifact, redact, write_artifact
 from github_io import IMPROVEMENT_LABEL, command, github_pages, label_names
 from topic_issue import SECTIONS, TopicIssue, public_issue_errors
 
@@ -185,10 +185,10 @@ def publish(config, context, topic, existing, output, known_labels):
         raise ValueError("Topic issue is outside the discovery scope")
     root = evidence_root(context["state_dir"], repository, topic_id)
     output.mkdir(parents=True, mode=0o700, exist_ok=True)
-    number = int(existing["url"].rsplit("/", 1)[1]) if existing else 0
-    issue = TopicIssue(repository, output, root, {"number": number}, [])
     old_refs = []
     if existing:
+        number = int(existing["url"].rsplit("/", 1)[1])
+        issue = TopicIssue(repository, output, {"number": number})
         issue.refresh()
         if (
             issue.value["html_url"].casefold() != existing["url"].casefold()
@@ -213,7 +213,7 @@ def publish(config, context, topic, existing, output, known_labels):
     }
     reference = None
     if old_refs:
-        current = json.loads(issue.read_artifact(old_refs[0]))
+        current = json.loads(read_artifact(root, old_refs[0]))
         if (
             current.get("repository") != data["repository"]
             or current.get("namespace") != scope
@@ -227,7 +227,7 @@ def publish(config, context, topic, existing, output, known_labels):
         ] == redact(topic):
             reference = old_refs[0]
     if reference is None:
-        reference = issue.artifact("topic-input.json", data)["reference"]
+        reference = write_artifact(root, "topic-input.json", data)["reference"]
 
     weekly_url = context["triage_issue"]["url"]
     evidence = input_text(reference)
@@ -283,7 +283,7 @@ def publish(config, context, topic, existing, output, known_labels):
         if known_labels[key] not in labels:
             labels.append(known_labels[key])
     issue = TopicIssue.ensure_brief(
-        repository, output, root, body, topic["title"], labels=labels
+        repository, output, body, topic["title"], labels=labels
     )
     if REFERENCE.findall(issue.value["body"]) != [reference]:
         raise ValueError("GitHub did not confirm the topic evidence reference")

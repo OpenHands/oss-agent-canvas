@@ -3,13 +3,12 @@ import json
 import re
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "tarball"))
-from topic_issue import TopicIssue, IssueReader, SECTIONS, public_issue_errors
+from topic_issue import SECTIONS, public_issue_errors
 
 
 def public_body(evidence="Source and run links remain available below."):
@@ -139,34 +138,3 @@ def test_public_issue_contract_rejects_unreviewable_bodies(defect):
     else:
         body += "\nSupporting observations and impact assessments are in the private evidence records linked below."
     assert public_issue_errors(body)
-
-
-def test_private_catalog_is_complete_paged_and_scoped(tmp_path):
-    issue = TopicIssue(
-        "Example/source",
-        tmp_path,
-        tmp_path / "private",
-        {"number": 0, "html_url": None, "body": "Preview"},
-        [],
-        preview=True,
-    )
-    content = "Observation. " * 2200
-    catalog = issue.archive(
-        {"trace.json": {"content": content, "api_key": "private-key"}}
-    )
-    index = json.loads(issue.read_artifact(catalog))
-    reference = index[0]["reference"]
-    reader = IssueReader(SimpleNamespace(schemas=[]), issue, tmp_path / "reads")
-    data, offset = "", 0
-    while offset is not None:
-        page = reader.execute(
-            "read_issue_artifact", {"reference": reference, "offset": offset}
-        )
-        data += page["content"]
-        offset = page["next_offset"]
-    assert json.loads(data) == {"content": content, "api_key": "[REDACTED]"}
-    with pytest.raises(ValueError, match="reference"):
-        issue.read_artifact("../foreign.json")
-    with pytest.raises(ValueError, match="modified"):
-        (issue.evidence_root / reference).write_text("{}")
-        issue.read_artifact(reference)
