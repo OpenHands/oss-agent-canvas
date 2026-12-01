@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from functools import cached_property
+from urllib.error import HTTPError
 from urllib.parse import quote
 
 import main as workflow
@@ -191,6 +192,28 @@ class PullRequestReviewer(GitHubRepository):
     def github_login(self):
         return self.api("GET", "/user")["login"]
 
+    def _trusted_head(self, pr):
+        """Whether the head is a branch of this repository by an author with write access.
+
+        An untrusted head is reviewed only on an explicit request or trigger
+        label, with guidance from the base branch, and is never approved.
+        """
+        head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name") or ""
+        login = (pr.get("user") or {}).get("login") or ""
+        if head_repo.lower() != self.repository.lower() or not login:
+            return False
+        permissions = self.__dict__.setdefault("_author_permissions", {})
+        if login not in permissions:
+            try:
+                permissions[login] = self.gh(
+                    "GET", f"/collaborators/{quote(login, safe='')}/permission"
+                ).get("permission")
+            except HTTPError as exc:
+                if exc.code not in (403, 404):
+                    raise
+                permissions[login] = None
+        return permissions[login] in workflow.TRUSTED_AUTHOR_PERMISSIONS
+
     @cached_property
     def trigger_reviewer(self):
         return self.config.get("trigger_reviewer", "all-hands-bot").lower()
@@ -246,13 +269,17 @@ class PullRequestReviewer(GitHubRepository):
         number = pr["number"]
         sha = pr["head"]["sha"]
         token = self.token_name
+        trusted = self._trusted_head(pr)
+        checkout = workflow.REVIEW_CHECKOUT_DIR
         workspace = (
-            "The workspace contains an empty Git repository. Before fetching, run "
+            f"Do all Git work in a `{checkout}/` subdirectory of your working "
+            "directory, never in the working directory itself. Before fetching, run "
             f"`GH_TOKEN=${{{token}}} gh auth setup-git` so Git uses the "
-            "profile-scoped credential without storing it in the remote URL. Set "
-            f"the plain HTTPS origin to `https://github.com/{self.repository}.git`, "
-            f"fetch PR #{number}, and check out exact head `{sha}` in detached-HEAD "
-            "mode. Set `GIT_TERMINAL_PROMPT=0` on Git network commands so a missing "
+            f"profile-scoped credential without storing it in the remote URL. Run "
+            f"`git init {checkout}`, set its plain HTTPS origin to "
+            f"`https://github.com/{self.repository}.git`, fetch PR #{number}, and "
+            f"check out exact head `{sha}` in detached-HEAD mode. Set "
+            "`GIT_TERMINAL_PROMPT=0` on Git network commands so a missing "
             "permission fails immediately instead of waiting for input."
         )
         if label:
@@ -274,6 +301,7 @@ class PullRequestReviewer(GitHubRepository):
             workspace_instructions=workspace,
             github_token_secret=token,
             trigger_description=trigger_description,
+            untrusted_head=not trusted,
         )
         if label:
             moved_head_instruction = (
@@ -312,8 +340,9 @@ class PullRequestReviewer(GitHubRepository):
         )
         return (
             prompt + "\n\nAcceptance reporting:\n"
-            "- Inspect the current GitHub Actions results for the exact head and run "
-            "the repository's appropriate focused tests in the workspace. Do not "
+            "- Inspect the current GitHub Actions results for the exact head; they "
+            "are the test evidence. Do not run, build, install, or test the pull "
+            "request's code: this host holds other automations' credentials. Do not "
             "modify tracked files.\n"
             f"- Re-read {self.repository} PR #{number} immediately before reporting. "
             "Confirm its current body, labels, review threads, and the head's check "
@@ -827,6 +856,19 @@ class PullRequestReviewer(GitHubRepository):
                     # and maintainer handoff, then skip it so no second
                     # conversation or review is created.
                     if pr.get("draft"):
+                        continue
+                    if not self._trusted_head(pr):
+                        print(
+                            json.dumps(
+                                {
+                                    "repository": self.repository,
+                                    "pr": pr["number"],
+                                    "head_sha": pr["head"]["sha"],
+                                    "disposition": "review-untrusted-head",
+                                }
+                            ),
+                            flush=True,
+                        )
                         continue
                     if self._has_current_head_review(pr["number"], pr["head"]["sha"]):
                         self._finish_completed_review(pr, None)
