@@ -1,4 +1,4 @@
-"""Every PR reviewer copy runs no PR code and never approves an untrusted head."""
+"""Every PR reviewer copy runs no PR code and reads untrusted heads' guidance from base."""
 
 import contextlib
 import io
@@ -108,21 +108,20 @@ class ReviewPromptTests(unittest.TestCase):
                     self.assertIn("`git init repo`", prompt)
                     self.assertIn("never in the working directory itself", prompt)
 
-    def test_untrusted_head_reads_base_guidance_and_only_comments(self):
+    def test_untrusted_head_reads_base_guidance(self):
         for directory in REVIEWER_DIRS:
             with self.subTest(directory=directory):
                 prompt = self.prompt(directory, "someone/repo")
                 self.assertIn("UNTRUSTED HEAD", prompt)
                 self.assertIn("Read the guidance from the base branch `main`", prompt)
-                self.assertIn("Always use `event: COMMENT`", prompt)
-                self.assertNotIn("Use `event: APPROVE`", prompt)
 
-    def test_trusted_head_may_still_be_approved(self):
+    def test_every_head_may_be_approved(self):
         for directory in REVIEWER_DIRS:
-            with self.subTest(directory=directory):
-                prompt = self.prompt(directory, "OpenHands/repo")
-                self.assertNotIn("UNTRUSTED HEAD", prompt)
-                self.assertIn("Use `event: APPROVE` when there are", prompt)
+            for head_repo in ("OpenHands/repo", "someone/repo"):
+                with self.subTest(directory=directory, head_repo=head_repo):
+                    prompt = self.prompt(directory, head_repo)
+                    self.assertIn("Use `event: APPROVE` when there are", prompt)
+                    self.assertEqual("UNTRUSTED HEAD" in prompt, head_repo == "someone/repo")
 
 
 class ScheduledScanTests(unittest.TestCase):
@@ -152,7 +151,6 @@ class ScheduledScanTests(unittest.TestCase):
                 prompt = run.dispatcher.deliver.call_args.kwargs["prompt"]
                 self.assertIn("UNTRUSTED HEAD", prompt)
                 self.assertIn("Do not run, build, install, or test", prompt)
-                self.assertIn("Always use `event: COMMENT`", prompt)
 
 
 class ConversationWorkspaceTests(unittest.TestCase):
