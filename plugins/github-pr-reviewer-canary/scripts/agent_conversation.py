@@ -113,7 +113,12 @@ class AgentConversationDispatcher:
             conversation = RemoteConversation.create(
                 self._workspace,
                 StartConversationRequest(
-                    workspace=LocalWorkspace(working_dir="/workspace"),
+                    # A working directory of its own: the agent runtime loads
+                    # plugins, hooks and skills from it, so it must never hold
+                    # another conversation's checkout.
+                    workspace=LocalWorkspace(
+                        working_dir=f"/workspace/conversations/{conversation_id}"
+                    ),
                     conversation_id=conversation_id,
                     agent_profile_id=self.profile_id,
                     secrets=self._secrets,
