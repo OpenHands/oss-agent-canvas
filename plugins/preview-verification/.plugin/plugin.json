@@ -1,0 +1,9 @@
+{
+  "name": "preview-verification",
+  "version": "1.13.1",
+  "description": "Verify a deploy-repo feature-preview deployment by logging in as the seeded test member through real Keycloak, running a positive smoke flow and a negative auth case, and capturing screenshots and a pass/fail run log. Use when asked to \"smoke test a feature preview\", \"verify preview login\", or \"check pr-N staging\". Bounded to the sanctioned test identity; never touches production auth.",
+  "author": {
+    "name": "OpenHands",
+    "email": "contact@all-hands.dev"
+  }
+}
