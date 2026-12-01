@@ -121,7 +121,14 @@ def refresh(config, state_dir, state, output, weekly_url=None):
         title = "Automation improvement epic"
         if config.get("isolated_validation"):
             title += " (validation)"
-        epic = TopicIssue.ensure_brief(home, output, body, title)
+        epic = TopicIssue.ensure_brief(
+            home,
+            output,
+            body,
+            title,
+            state_dir=state_dir,
+            legacy_payloads=state_dir.glob("runs/*/epic/create-issue.json"),
+        )
         url = epic.value["html_url"]
         if epic.value["state"] != "open":
             return {"status": "closed", "url": url}

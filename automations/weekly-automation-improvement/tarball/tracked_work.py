@@ -3,8 +3,9 @@ import json
 import re
 
 from backlog import IDENTITY, event_markers, identity
-from common import encode, replace_json, write_artifact
-from github_io import WORK_URL, command, github_pages, safe_work_link
+from common import encode, write_artifact
+from github_create import ensure_created
+from github_io import WORK_URL, command, safe_work_link
 from repository_scope import permits
 
 
@@ -36,7 +37,9 @@ def matching(topic, existing):
             return sorted(selected)
 
 
-def comment(topic, targets, records, issue, output, policy, scope, *, evidence_dir):
+def comment(
+    topic, targets, records, issue, output, policy, scope, *, state_dir, evidence_dir
+):
     events = sorted(set(topic["representative_event_ids"]))
     reference = write_artifact(
         evidence_dir,
@@ -89,45 +92,14 @@ def comment(topic, targets, records, issue, output, policy, scope, *, evidence_d
             body += f" Private evidence reference: `{reference}`."
         if links:
             body += "\n\nRelated work: " + ", ".join(links)
-        comments = github_pages(endpoint + "/comments?per_page=100", command)
-        found = next(
-            (
-                row
-                for row in comments
-                if row.get("body", "").splitlines()[:1] == [first_line]
-            ),
-            None,
+        found = ensure_created(
+            state_dir,
+            repository,
+            first_line,
+            output / (marker + ".json"),
+            {"body": body},
+            discussion=url,
+            request=command,
         )
-        if found is None:
-            path = output / (marker + ".json")
-            replace_json(path, {"body": body})
-            created = json.loads(
-                command(
-                    [
-                        "gh",
-                        "api",
-                        "--method",
-                        "POST",
-                        endpoint + "/comments",
-                        "--input",
-                        str(path),
-                    ]
-                )
-            )
-            found = json.loads(
-                command(
-                    ["gh", "api", f"repos/{repository}/issues/comments/{created['id']}"]
-                )
-            )
-        link = WORK_URL.fullmatch(found.get("html_url") or "")
-        if (
-            not link
-            or link[1].casefold() != repository.casefold()
-            or link[2] != match[2]
-            or link[3] != number
-            or link[4] != str(found["id"])
-            or found.get("body", "").splitlines()[:1] != [first_line]
-        ):
-            raise ValueError("GitHub did not confirm the recurrence comment")
         receipts.append({"target": url, "url": found["html_url"]})
     return receipts

@@ -52,8 +52,18 @@ Raw Signals, traces, and catalogs stay on the authorized worker. Findings that
 lack enough evidence stay pending. A newer Signal result can supersede a finding,
 including after a replay of an older inventory.
 
+The report's `signal_health` records the window and counts by Signal status. A
+window with attempts and zero completions finishes as `collection_incomplete`,
+including in dry runs. A mixed window is reported as degraded and verified
+findings stay eligible for publication. A zero-attempt window reports `no_activity`.
+
 After an interrupted publication, rerun the same configuration and state
 directory. Discovery resumes the saved plan and reconciles issues and comments
-without another ranking call. If GitHub omits a required label on a new issue,
+without another ranking call. Create records in `github-create-*.json` track the
+attempt and its GitHub ID. When a response is lost, the write stays pending until
+the marker can be verified. The private report gives the destination, marker,
+and attempt time. A confirmed rejection allows another attempt.
+
+If GitHub omits a required label on a new issue,
 restore the necessary repository permission or labels on that issue before
 retrying. A failed epic refresh appears in the report and is retried on the next run.

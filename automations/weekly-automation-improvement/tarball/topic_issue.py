@@ -2,7 +2,8 @@ import json
 import re
 
 from common import redact, replace_json
-from github_io import IMPROVEMENT_LABEL, command, github_pages, label_names
+from github_create import ensure_created
+from github_io import IMPROVEMENT_LABEL, command
 
 SECTIONS = (
     "Problem and impact",
@@ -54,63 +55,30 @@ class TopicIssue:
         self.sequence = 0
 
     @classmethod
-    def ensure_brief(cls, repository, output, body, title, *, labels=None):
+    def ensure_brief(
+        cls,
+        repository,
+        output,
+        body,
+        title,
+        *,
+        state_dir,
+        labels=None,
+        legacy_payloads=(),
+    ):
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository):
             raise ValueError("Invalid issue repository")
-        marker = body.splitlines()[0]
-        payload = output / "create-issue.json"
         required = [IMPROVEMENT_LABEL] if labels is None else labels
-        query = "state=all"
-        if not payload.exists():
-            query += f"&labels={IMPROVEMENT_LABEL}"
-        found = [
-            row
-            for row in github_pages(
-                f"repos/{repository}/issues?{query}&per_page=100", command
-            )
-            if "pull_request" not in row
-            and marker in (row.get("body") or "").splitlines()
-        ]
-        if len(found) > 1:
-            raise ValueError("Multiple issues have the same discovery identity")
-        if found:
-            value = found[0]
-        else:
-            replace_json(payload, {"title": title, "body": body, "labels": required})
-            value = json.loads(
-                command(
-                    [
-                        "gh",
-                        "api",
-                        "--method",
-                        "POST",
-                        f"repos/{repository}/issues",
-                        "--input",
-                        str(payload),
-                    ]
-                )
-            )
-        issue = cls(repository, output, value)
-        created_here = payload.exists()
-        if created_here:
-            issue.refresh()
-        if (
-            issue.value["html_url"].casefold()
-            != f"https://github.com/{repository}/issues/{issue.value['number']}".casefold()
-            or "pull_request" in issue.value
-            or (issue.value.get("body") or "").splitlines().count(marker) != 1
-        ):
-            raise ValueError("GitHub did not confirm the issue identity")
-        if created_here:
-            missing = {label.casefold() for label in required} - {
-                label.casefold() for label in label_names(issue.value)
-            }
-            if missing:
-                raise ValueError(
-                    "GitHub issue is missing publication labels: "
-                    + ", ".join(sorted(missing))
-                )
-        return issue
+        value = ensure_created(
+            state_dir,
+            repository,
+            body.splitlines()[0],
+            output / "create-issue.json",
+            {"title": title, "body": body, "labels": required},
+            legacy_payloads=legacy_payloads,
+            request=command,
+        )
+        return cls(repository, output, value)
 
     def refresh(self):
         self.value = json.loads(command(["gh", "api", self.endpoint]))

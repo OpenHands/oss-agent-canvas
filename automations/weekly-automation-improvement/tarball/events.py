@@ -12,6 +12,27 @@ from signal_history import latest_events
 from laminar import META, SESSION, object_value
 
 
+def signal_health(inventory):
+    observed = inventory.get("signal_run_summary") or {}
+    attempts, statuses = observed.get("attempts"), observed.get("statuses")
+    if attempts is None or statuses is None:
+        status = "unknown"
+    elif not attempts:
+        status = "no_activity"
+    elif not statuses.get("COMPLETED"):
+        status = "incomplete"
+    elif statuses["COMPLETED"] < attempts:
+        status = "degraded"
+    else:
+        status = "healthy"
+    return {
+        "status": status,
+        "attempts": attempts,
+        "statuses": statuses,
+        "window": inventory.get("window"),
+    }
+
+
 def collect_events(client):
     args = client.args
     until = timestamp(

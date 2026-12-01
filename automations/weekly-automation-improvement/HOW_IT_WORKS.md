@@ -36,8 +36,8 @@ flowchart TD
     plan(["Saved plan"]) --> summary["Create or recover the weekly summary issue"]
     summary --> decision{"For each pending decision"}
     decision -->|Superseded| skip["Skip the stale finding"]
-    decision -->|New topic| create["Create a structured issue<br/>with readiness and priority labels"]
-    decision -->|Recurrence| recur["Comment on existing work<br/>and refresh managed evidence"]
+    decision -->|New topic| create["Create or recover a structured issue<br/>with readiness and priority labels"]
+    decision -->|Recurrence| recur["Post or recover the recurrence comment<br/>and refresh managed evidence"]
     create --> readback{"GitHub confirms all<br/>required writes?"}
     recur --> readback
     readback -->|Yes| receipt["Save receipt and mark<br/>referenced findings handled"]
@@ -61,9 +61,10 @@ reads the private preparation brief and evidence directly from the worker.
 Ranking, validation, and publication use the same archived set of selected
 Signal records. The reader verifies the archive hash and saved plans continue
 using their recorded evidence paths.
-The validated plan is persisted before the worker writes to GitHub. A stable
-topic marker and recurrence receipts let it resume partial batches. GitHub
-holds the issue body and maintainer-controlled priority. Private worker state
+The validated plan is persisted before the worker writes to GitHub. Each create
+attempt records its stable marker before sending and saves GitHub's ID when
+available. A lost response leaves the decision pending until it can be verified.
+GitHub holds the issue body and maintainer-controlled priority. Private worker state
 tracks observed Signal revisions, publication receipts, and immutable evidence.
 The weekly summary links the published work and the epic lists currently open
 issues. The epic reads issues from the latest publication directly and uses the
@@ -74,3 +75,4 @@ Dry runs can spend ranking inference. They leave GitHub and canonical state
 untouched. A publishing run resumes any saved plan before ranking another batch.
 Each decision is recorded separately, so a failed write leaves that decision
 pending. A failed epic refresh is reported and retried on the next run.
+A Signal window with attempts and zero completions is reported as incomplete.

@@ -73,6 +73,8 @@ def test_epic_reuses_issue_and_tracks_open_work_across_repositories(
         return rows[endpoint.split("/issues", 1)[0].removeprefix("repos/")]
 
     def request(argv):
+        if "--paginate" in argv:
+            return json.dumps(pages(argv[-1]))
         if "--method" in argv:
             method = argv[argv.index("--method") + 1]
             endpoint = argv[argv.index("--method") + 2]
@@ -83,7 +85,7 @@ def test_epic_reuses_issue_and_tracks_open_work_across_repositories(
                     home, 12, payload["body"], payload["labels"], title=payload["title"]
                 )
                 rows[home].append(row)
-                return json.dumps(row)
+                return "HTTP/2.0 201 Created\n\n" + json.dumps(row)
         else:
             endpoint = argv[-1]
             payload = {}
@@ -92,7 +94,6 @@ def test_epic_reuses_issue_and_tracks_open_work_across_repositories(
         row.update(payload)
         return json.dumps(row)
 
-    monkeypatch.setattr(topic_issue, "github_pages", pages)
     monkeypatch.setattr(topic_issue, "command", request)
     monkeypatch.setattr(epic, "github_pages", pages)
     monkeypatch.setattr(epic, "repository_private", lambda repo, _: repo == private)

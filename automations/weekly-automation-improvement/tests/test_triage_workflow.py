@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -148,13 +149,21 @@ def test_pending_publication_is_reconciled_without_reranking(
     state = read_json(state_path)
     assert not state["events"] and state["pending_publication"]
     assert len(github.issues) == 3
+    issue = github.issues[1]
+    if legacy:
+        journal = next(
+            path
+            for path in state_path.parent.glob("github-create-*.json")
+            if read_json(path)["status"] == "pending"
+        )
+        journal.unlink()
+    github.hidden_issues.add(issue["number"])
     monkeypatch.setattr(
         triage_workflow,
         "pin_revisions",
         lambda _: pytest.fail("No source revisions needed to resume publication"),
     )
     if failure == "drop_topic_labels":
-        issue = github.issues[1]
         assert issue["labels"] == []
         still_pending = triage_workflow.run(config)
         assert still_pending["status"] == "triage_incomplete"
@@ -165,6 +174,14 @@ def test_pending_publication_is_reconciled_without_reranking(
             "improvement-ready",
             "priority:P2",
         ]
+    else:
+        for _ in range(2):
+            retry = triage_workflow.run(config)
+            assert retry["status"] == "triage_incomplete"
+            assert "outcome is unknown" in retry["topics"][0]["error"]
+            assert retry["pending_events"] == 1
+            assert len(github.issues) == 3 and len(ranked) == 1
+        github.hidden_issues.clear()
 
     retry = triage_workflow.run(config)
     assert retry["status"] == "published"
@@ -173,6 +190,55 @@ def test_pending_publication_is_reconciled_without_reranking(
     assert len(github.issues) == 3 and len(ranked) == 1
     assert github.issues[1]["html_url"] in github.issues[0]["body"]
     assert read_json(state_path)["pending_publication"] == {}
+
+
+def test_stale_comment_listing_cannot_duplicate_an_accepted_comment(discovery):
+    config, github, ranked = discovery
+    assert triage_workflow.run(config)["status"] == "published"
+    replace_json(Path(config["input"]), inventory([record(1), record(2)]))
+    github.lose_comment_response = True
+    lost = triage_workflow.run(config)
+    assert lost["status"] == "triage_incomplete"
+    assert len(github.comments) == 1
+    github.hide_comments = True
+    for _ in range(2):
+        retry = triage_workflow.run(config)
+        assert retry["status"] == "triage_incomplete"
+        assert "outcome is unknown" in retry["topics"][0]["error"]
+        assert len(github.comments) == 1 and len(ranked) == 2
+    github.hide_comments = False
+    verified = triage_workflow.run(config)
+    assert verified["status"] == "published"
+    assert verified["topics"][0]["comments"][0]["url"] == github.comments[0]["html_url"]
+    assert len(github.comments) == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_an_epic_create_survives_run_output_changes(discovery, legacy):
+    config, github, ranked = discovery
+    github.lose_epic_response = True
+    first = triage_workflow.run(config)
+    assert first["status"] == "triage_incomplete"
+    assert first["epic"]["status"] == "refresh_failed"
+    assert len(github.issues) == 3
+    hub = github.issues[-1]
+    if legacy:
+        journal = next(
+            p
+            for p in Path(config["state_dir"]).glob("github-create-*.json")
+            if read_json(p)["marker"] == hub["body"].splitlines()[0]
+        )
+        journal.unlink()
+    github.hidden_issues.add(hub["number"])
+    for _ in range(2):
+        retry = triage_workflow.run(config)
+        assert retry["status"] == "triage_incomplete"
+        assert "outcome is unknown" in retry["epic"]["error"]
+        assert len(github.issues) == 3 and len(ranked) == 1
+    github.hidden_issues.clear()
+    verified = triage_workflow.run(config)
+    assert verified["status"] == "no_unhandled_findings"
+    assert verified["epic"]["url"] == hub["html_url"]
 
 
 def test_retry_rejects_modified_signal_snapshot(discovery):
@@ -220,10 +286,79 @@ def test_preview_with_legacy_settings_preserves_canonical_state(discovery):
     config |= {"isolated_validation": True, "repair_agent_profile": "ignored/legacy"}
     result = triage_workflow.run(config, dry_run=True, limit=2)
     assert result["status"] == "preview" and len(result["topics"]) == 1
+    assert result["signal_health"]["status"] == "unknown"
     assert ranked[0][0] == 2
     assert not github.issues and not github.comments and not github.labels
     assert not (Path(config["state_dir"]) / "state.json").exists()
     assert not (Path(config["state_dir"]) / "signal-history.sqlite3").exists()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize(
+    "statuses,health",
+    [
+        ({}, "no_activity"),
+        ({"COMPLETED": 3}, "healthy"),
+        ({"FAILED": 287}, "incomplete"),
+        ({"PROCESSING": 1}, "incomplete"),
+    ],
+)
+def test_signal_health_controls_cli_result(
+    discovery,
+    dry_run,
+    statuses,
+    health,
+    monkeypatch,
+    capsys,
+):
+    config, _, ranked = discovery
+    input_path = Path(config["input"])
+    window = {"since": "2026-11-24T00:00:00Z", "until": "2026-12-01T00:00:00Z"}
+    run_summary = {"attempts": sum(statuses.values()), "statuses": statuses}
+    replace_json(
+        input_path,
+        inventory([]) | {"signal_run_summary": run_summary, "window": window},
+    )
+    config_path = input_path.with_name("config.json")
+    write_json(config_path, config)
+    args = ["triage_workflow", "--config", str(config_path)]
+    if dry_run:
+        args.append("--dry-run")
+    callbacks = []
+    monkeypatch.setattr("sys.argv", args)
+    monkeypatch.setattr(workflow_runtime, "callback", callbacks.append)
+
+    if health == "incomplete":
+        with pytest.raises(ValueError, match="Discovery incomplete"):
+            workflow_runtime.main(triage_workflow.run)
+        assert callbacks == ["FAILED"]
+        expected = "collection_incomplete"
+    else:
+        workflow_runtime.main(triage_workflow.run)
+        assert callbacks == ["COMPLETED"]
+        expected = "preview" if dry_run else "no_unhandled_findings"
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == expected and not ranked
+    assert report["signal_health"] == {
+        "status": health,
+        "window": window,
+        **run_summary,
+    }
+
+
+def test_partial_signal_failure_keeps_verified_findings_publishable(discovery):
+    config, github, _ = discovery
+    statuses = {"COMPLETED": 1, "FAILED": 2, "PENDING": 3}
+    replace_json(
+        Path(config["input"]),
+        inventory([record(1)])
+        | {"signal_run_summary": {"attempts": 6, "statuses": statuses}},
+    )
+    report = triage_workflow.run(config)
+    assert report["status"] == "published"
+    assert report["topics"][0]["issue_url"] == github.issues[1]["html_url"]
+    assert report["signal_health"]["status"] == "degraded"
+    assert report["signal_health"]["statuses"] == statuses
 
 
 def test_epic_includes_confirmed_issue_when_the_list_lags(discovery, monkeypatch):

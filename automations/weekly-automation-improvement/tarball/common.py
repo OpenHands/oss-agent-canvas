@@ -79,11 +79,20 @@ def topic_id(automation_id, key):
     return hashlib.sha256(encode([automation_id, key]).encode()).hexdigest()[:20]
 
 
-def replace_json(path, value):
+def replace_json(path, value, *, durable=False):
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex)
     try:
         write_json(temporary, value)
+        if durable:
+            with temporary.open("rb") as stream:
+                os.fsync(stream.fileno())
         os.replace(temporary, path)
+        if durable:
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         temporary.unlink(missing_ok=True)
 

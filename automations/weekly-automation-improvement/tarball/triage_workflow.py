@@ -15,7 +15,7 @@ from backlog import (
 )
 from common import read_json, redact, replace_json, write_json
 from epic import is_index, refresh as refresh_epic
-from events import collect_events
+from events import collect_events, signal_health
 from flow1 import definition_key, signal_definition
 from github_io import (
     IMPROVEMENT_LABEL,
@@ -236,6 +236,7 @@ def reconcile(config, plan, state, state_path, scope, eligible, labels):
         output / "summary",
         plan["brief_body"],
         f"Automation improvement triage: {plan['week']}",
+        state_dir=state_path.parent,
     )
     weekly_url = issue.value["html_url"]
     context["triage_issue"] = {"url": weekly_url}
@@ -274,6 +275,7 @@ def reconcile(config, plan, state, state_path, scope, eligible, labels):
                     output / "recurrences",
                     policy,
                     scope,
+                    state_dir=state_path.parent,
                     evidence_dir=Path(context["triage_evidence_dir"]),
                 )
             update["status"] = (
@@ -348,6 +350,7 @@ def run_locked(config, state_dir, *, dry_run, limit, budget):
         "week": week,
         "output": str(output),
         "status": "no_unhandled_findings",
+        "signal_health": signal_health(inventory),
         "collection_errors": inventory.get("collection_errors", []),
         "attribution_warnings": inventory.get("attribution_warnings", []),
         "discovery_errors": discovery_errors,
@@ -427,9 +430,13 @@ def run_locked(config, state_dir, *, dry_run, limit, budget):
                     publication_error=redact(str(error))[:1000],
                 )
 
-    if summary["collection_errors"] and summary["status"] in (
+    if (
+        summary["collection_errors"]
+        or summary["signal_health"]["status"] == "incomplete"
+    ) and summary["status"] in (
         "published",
         "no_unhandled_findings",
+        "preview",
     ):
         summary["status"] = "collection_incomplete"
     summary.update(pending_events=len(state["backlog"]), budget=budget.snapshot())

@@ -283,7 +283,12 @@ def publish(config, context, topic, existing, output, known_labels):
         if known_labels[key] not in labels:
             labels.append(known_labels[key])
     issue = TopicIssue.ensure_brief(
-        repository, output, body, topic["title"], labels=labels
+        repository,
+        output,
+        body,
+        topic["title"],
+        labels=labels,
+        state_dir=Path(context["state_dir"]),
     )
     if REFERENCE.findall(issue.value["body"]) != [reference]:
         raise ValueError("GitHub did not confirm the topic evidence reference")

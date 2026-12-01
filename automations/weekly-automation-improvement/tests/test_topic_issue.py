@@ -1,6 +1,7 @@
 import copy
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -8,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "tarball"))
+import topic_issue
 from topic_issue import SECTIONS, public_issue_errors
 
 
@@ -33,6 +35,10 @@ class GitHub:
         self.labels = set()
         self.drop_topic_labels = False
         self.lose_topic_response = False
+        self.lose_comment_response = False
+        self.lose_epic_response = False
+        self.hidden_issues = set()
+        self.hide_comments = False
 
     def __call__(self, argv):
         self.calls.append(argv)
@@ -69,9 +75,14 @@ class GitHub:
                     **payload,
                 }
                 self.comments.append(value)
+                if self.lose_comment_response:
+                    self.lose_comment_response = False
+                    raise TimeoutError("Comment creation response was lost")
             else:
                 value = [
-                    item for item in self.comments if item["issue_url"] == issue_url
+                    item
+                    for item in self.comments
+                    if item["issue_url"] == issue_url and not self.hide_comments
                 ]
         elif re.search(r"/issues/[0-9]+$", endpoint):
             number = int(endpoint.rsplit("/", 1)[1])
@@ -92,11 +103,17 @@ class GitHub:
             if is_topic and self.lose_topic_response:
                 self.lose_topic_response = False
                 raise TimeoutError("Issue creation response was lost")
+            if self.lose_epic_response and payload["body"].startswith(
+                "<!-- automation-improvement-epic:"
+            ):
+                self.lose_epic_response = False
+                raise TimeoutError("Epic creation response was lost")
         else:
             value = [
                 item
                 for item in self.issues
                 if item["html_url"].startswith(f"https://github.com/{repository}/")
+                and item["number"] not in self.hidden_issues
             ]
             query = parse_qs(urlsplit(endpoint).query)
             if query.get("state") not in (None, ["all"]):
@@ -107,7 +124,37 @@ class GitHub:
                     for item in value
                     if set(query["labels"]) <= set(item["labels"])
                 ]
-        return json.dumps(copy.deepcopy(value))
+        body = json.dumps(copy.deepcopy(value))
+        return "HTTP/2.0 201 Created\n\n" + body if "--include" in argv else body
+
+
+@pytest.mark.parametrize("http_status", [403, 503])
+def test_retry_requires_a_definitive_github_rejection(
+    tmp_path, monkeypatch, http_status
+):
+    github, posts = GitHub(), []
+
+    def request(argv):
+        if "--include" in argv:
+            posts.append(argv)
+            if len(posts) == 1:
+                raise subprocess.CalledProcessError(
+                    1, argv, output=f"HTTP/2.0 {http_status}\n\n{{}}"
+                )
+        return github(argv)
+
+    monkeypatch.setattr(topic_issue, "command", request)
+    args = ("Example/source", tmp_path / "output", "<!-- test marker -->", "Example")
+    with pytest.raises(ValueError, match="rejected POST|outcome is unknown"):
+        topic_issue.TopicIssue.ensure_brief(*args, state_dir=tmp_path)
+    if http_status == 403:
+        issue = topic_issue.TopicIssue.ensure_brief(*args, state_dir=tmp_path)
+        assert issue.value["number"] == 1 and len(posts) == 2
+    else:
+        for _ in range(2):
+            with pytest.raises(ValueError, match="outcome is unknown"):
+                topic_issue.TopicIssue.ensure_brief(*args, state_dir=tmp_path)
+        assert not github.issues and len(posts) == 1
 
 
 @pytest.mark.parametrize(
