@@ -199,8 +199,8 @@ class PullRequestReviewer(GitHubRepository):
     def _trusted_head(self, pr):
         """Whether the head is a branch of this repository by an author with write access.
 
-        An untrusted head is reviewed only on an explicit request or trigger
-        label, with guidance from the base branch, and is never approved.
+        An untrusted head is reviewed with guidance from the base branch and
+        is never approved.
         """
         head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name") or ""
         login = (pr.get("user") or {}).get("login") or ""
@@ -1033,19 +1033,6 @@ class PullRequestReviewer(GitHubRepository):
                     # and maintainer handoff, then skip it so no second
                     # conversation or review is created.
                     if pr.get("draft"):
-                        continue
-                    if not self._trusted_head(pr):
-                        print(
-                            json.dumps(
-                                {
-                                    "repository": self.repository,
-                                    "pr": pr["number"],
-                                    "head_sha": pr["head"]["sha"],
-                                    "disposition": "review-untrusted-head",
-                                }
-                            ),
-                            flush=True,
-                        )
                         continue
                     if self._has_current_head_review(pr["number"], pr["head"]["sha"]):
                         self._finish_completed_review(pr, None)

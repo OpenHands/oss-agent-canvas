@@ -2,7 +2,6 @@
 
 import contextlib
 import io
-import json
 import os
 import sys
 import types
@@ -127,7 +126,7 @@ class ReviewPromptTests(unittest.TestCase):
 
 
 class ScheduledScanTests(unittest.TestCase):
-    def test_scan_starts_no_review_for_an_unrequested_fork_head(self):
+    def test_scan_reviews_an_unrequested_fork_head_without_running_it(self):
         pr = pull_request("someone/repo")
         for directory in REVIEWER_DIRS:
             with self.subTest(directory=directory):
@@ -136,15 +135,24 @@ class ScheduledScanTests(unittest.TestCase):
                     module,
                     lambda method, path, body=None: {"id": 1} if path == "" else pr,
                 )
-                run.gh_pages = lambda path: [pr]
-                output = io.StringIO()
-                with patch.dict(os.environ, clear=False) as env, contextlib.redirect_stdout(output):
+                run.gh_pages = lambda path: [pr] if path.startswith("/pulls?") else []
+                run.check_runs = lambda sha: []
+                run.workflow_runs = lambda sha: []
+                run.required_check_contexts = lambda number: []
+                run.statuses = lambda sha: {}
+                run.dispatcher.deliver.return_value = {
+                    "disposition": "created",
+                    "conversation_id": "conversation",
+                }
+                with patch.dict(os.environ, clear=False) as env, contextlib.redirect_stdout(io.StringIO()):
                     env.pop("AUTOMATION_EVENT_PAYLOAD", None)
                     env.pop("AUTOMATION_KV_TOKEN", None)
                     run.run()
-                run.dispatcher.deliver.assert_not_called()
-                dispositions = [json.loads(line)["disposition"] for line in output.getvalue().splitlines()]
-                self.assertEqual(dispositions, ["review-untrusted-head"])
+                run.dispatcher.deliver.assert_called_once()
+                prompt = run.dispatcher.deliver.call_args.kwargs["prompt"]
+                self.assertIn("UNTRUSTED HEAD", prompt)
+                self.assertIn("Do not run, build, install, or test", prompt)
+                self.assertIn("Always use `event: COMMENT`", prompt)
 
 
 class ConversationWorkspaceTests(unittest.TestCase):

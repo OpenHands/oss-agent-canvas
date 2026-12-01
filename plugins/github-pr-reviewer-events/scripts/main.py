@@ -58,8 +58,8 @@ DEFAULT_OPENHANDS_URL = "http://localhost:8000"
 # eligible pull request at once.
 MAX_NEW_PER_RUN = 2
 # Repository permissions that make a pull request author trusted. Any other
-# head is reviewed only on an explicit request or trigger label, with guidance
-# read from the base branch, and is never approved.
+# head is reviewed with guidance read from the base branch and is never
+# approved.
 TRUSTED_AUTHOR_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 # The subdirectory of a review conversation's working directory that holds the
 # pull request's files. The agent runtime loads plugins, hooks and skills from
