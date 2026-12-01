@@ -20,7 +20,8 @@ jobs:
         env:
           SLACK_BOT_TOKEN: ci-test-placeholder
         run: |
-          mapfile -t directories < <(find tests automations plugins -type f -name 'test_*.py' -printf '%h\n' | sort -u)
+          mapfile -t directories < <(find tests automations plugins -type f -name 'test_*.py' -print0 \
+            | xargs -0 grep -L '^import pytest' | xargs -r -n1 dirname | sort -u)
           if (( ${#directories[@]} == 0 )); then
             echo 'No unit tests found'
             exit 1
@@ -31,3 +32,12 @@ jobs:
             python -m unittest discover -s "$directory" -p 'test_*.py' -v || failed=1
           done
           exit "$failed"
+      - name: Run pytest-based plugin tests
+        run: |
+          python -m pip install pytest
+          mapfile -t files < <(grep -rl --include='test_*.py' '^import pytest' tests automations plugins || true)
+          if (( ${#files[@]} == 0 )); then
+            echo 'No pytest tests found'
+            exit 0
+          fi
+          python -m pytest "${files[@]}" -q -p no:cacheprovider
