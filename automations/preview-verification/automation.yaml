@@ -1,0 +1,26 @@
+agent_profile_id: null
+enabled: true
+entrypoint: .venv/bin/python automation_main.py
+keep_alive: null
+model: null
+name: Preview Verification
+observability_associations: null
+preset_metadata: null
+prompt: null
+setup_script_path: setup.sh
+state: ACTIVE
+tarball_source:
+  type: internal
+  url: null
+timeout: 1800
+trigger:
+  destination: dispatch_run
+  filter: contains(['OpenHands/OpenHands', 'OpenHands/automation', 'OpenHands/enterprise',
+    'OpenHands/saas-deploy', 'OpenHands/software-agent-sdk'], repository.full_name)
+    && label.name == 'verify-this'
+  'on': pull_request.labeled
+  source: github
+  subject_key_expr: null
+  turn_text_expr: null
+  type: event
+  wake_agent: true

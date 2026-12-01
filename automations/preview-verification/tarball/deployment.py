@@ -1,0 +1,120 @@
+"""Names of the repos, hosts and fleet this automation works against. Edit by hand for another deployment.
+
+Only the runner imports this. The scripts the agent runs (preview_verification.py, upload_screenshots.py)
+get what they need from environment variables the runner sets.
+"""
+
+import uuid
+
+# The repo whose PRs deploy a feature preview.
+DEPLOY_REPO = "OpenHands/saas-deploy"
+
+# The repo the runner clones at run time for the agent's prompt and scripts, at the ref the installer was given.
+PLUGIN_REPO = "https://github.com/OpenHands/oss-agent-canvas"
+
+# Source repo -> where its per-PR image is pinned in DEPLOY_REPO and where the preview serves it.
+# Adding a source repo: add an entry here and re-run install_automation.py --update.
+TARGETS = {
+    "OpenHands/enterprise": {
+        "image": "ghcr.io/openhands/enterprise-server",
+        "build_workflow": "ghcr-build.yml",
+        "values_file": "app/openhands/environments/staging/version.yaml",
+        "values_key": "openhands.image",
+        "tag_format": "sha-{sha}",
+    },
+    "OpenHands/OpenHands": {
+        "image": "ghcr.io/openhands/agent-canvas",
+        "build_workflow": "docker.yml",
+        "values_file": "app/openhands/environments/staging/version.yaml",
+        "values_key": "openhands.agent-canvas.image",
+        "tag_format": "sha-{sha:.7}",
+        "served_at": "/canvas/",
+    },
+    "OpenHands/automation": {
+        "image": "ghcr.io/openhands/automation",
+        "build_workflow": "ghcr-build.yml",
+        "values_file": "app/automation/environments/staging/version.yaml",
+        "values_key": "openhands.automation.image",
+        "tag_format": "sha-{sha}",
+        "served_at": "/api/automation",
+        "ready_path": "/api/automation/ready",
+    },
+    "OpenHands/software-agent-sdk": {
+        "image": "ghcr.io/openhands/agent-server",
+        "build_workflow": "server.yml",
+        "values_file": "app/openhands/environments/staging/version.yaml",
+        "values_key": "openhands.runtime.image",
+        "tag_format": "{sha}-python",
+        "agent_note": (
+            "This image is the agent-server inside every conversation sandbox the preview starts, "
+            "so exercise the change by starting conversations there."
+        ),
+    },
+}
+
+# Repos whose PRs can be verified on a fleet VM.
+VM_REPOS = ("OpenHands/enterprise",)
+
+# Feature preview hosts, formatted with the DEPLOY_REPO PR number `pr`.
+PREVIEW_APP_URL = "https://pr-{pr}.staging.all-hands.dev"
+PREVIEW_AUTH_URL = "https://pr-{pr}.auth.staging.all-hands.dev"
+
+KEYCLOAK_REALM = "allhands"
+KEYCLOAK_CLIENT_ID = "allhands"
+
+# The preview seed job creates this organization for the seeded test login, with an id derived from this name.
+TEST_ORG_SEED = "openhands-feature-preview-test-organization"
+TEST_ORG_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, TEST_ORG_SEED))
+
+# Fleet VM, driven by a workflow in INFRA. Hosts are formatted with the instance name `instance`.
+INFRA = "OpenHands/infra"
+FLEET_WORKFLOW = "replicated_fleet.yaml"
+# The workflow starts the title of each of its runs with this, formatted with the instance name.
+FLEET_RUN_TITLE = "Replicated fleet {instance} "
+INSTANCE = "shared-3"
+# A clean install wipes the cluster, so the seeded test login is created again afterwards.
+CLEAN_INSTALL = "clean-install"
+SEED_TEST_IDENTITY = "seed-test-identity"
+VM_APP_URL = "https://app.{instance}.replicated.all-hands-testing.dev"
+VM_AUTH_URL = "https://auth.{instance}.replicated.all-hands-testing.dev"
+
+# The PR's image is released to a Replicated channel built from this repo's chart.
+OPENHANDS_CLOUD = "OpenHands/OpenHands-Cloud"
+CHART_DIR = "charts/openhands"
+CHART_VALUES = f"{CHART_DIR}/values.yaml"
+# A feature preview deploys the published chart. Its version is locked in each app's Chart.lock, and the
+# chart's source is the OpenHands-Cloud tag formatted with that `version`.
+CHART_NAME = "openhands"
+CHART_TAG = "openhands/{version}"
+
+# The components the evidence comment lists, as (label, image repository). A component's version is the image tag
+# set for this run, or else the tag the chart ships for that image.
+COMPONENTS = (
+    ("Enterprise server", "ghcr.io/openhands/enterprise-server"),
+    ("Agent server (Software Agent SDK)", "ghcr.io/openhands/agent-server"),
+    ("Agent Canvas (OpenHands)", "ghcr.io/openhands/agent-canvas"),
+    ("Automation service", "ghcr.io/openhands/automation"),
+    ("Runtime API", "ghcr.io/openhands/runtime-api"),
+    ("Integrations hub", "ghcr.io/openhands/integrations-hub"),
+    ("Plugin directory server", "ghcr.io/openhands/plugin-directory-server"),
+    ("Plugin directory client", "ghcr.io/openhands/plugin-directory-client"),
+)
+
+# The `/` marks a channel as disposable for the cloud repo's stale-channel cleanup. The prefix is also the
+# only thing that keeps the release code away from Stable, Beta and Unstable, so `publish_release` checks it.
+CHANNEL_PREFIX = "verify/"
+
+# What the public copy of this plugin must not contain. Every constant above is in PRIVATE or PUBLIC, and the
+# tests fail for one that is in neither. PRIVATE_TERMS are further words to keep out. The tests and
+# export_public.py check every file against these, ignoring case and treating `_` like `-`.
+PRIVATE = (
+    "DEPLOY_REPO", "PLUGIN_REPO", "PREVIEW_APP_URL", "PREVIEW_AUTH_URL", "KEYCLOAK_REALM", "KEYCLOAK_CLIENT_ID",
+    "TEST_ORG_SEED", "TEST_ORG_ID", "INFRA", "FLEET_WORKFLOW", "FLEET_RUN_TITLE", "INSTANCE", "CLEAN_INSTALL",
+    "SEED_TEST_IDENTITY", "VM_APP_URL", "VM_AUTH_URL",
+)
+PRIVATE_TARGET_FIELDS = ("values_file",)
+PRIVATE_TERMS = ("saas-deploy", "extensions-private", INSTANCE)
+PUBLIC = (
+    "TARGETS", "VM_REPOS", "OPENHANDS_CLOUD", "CHART_DIR", "CHART_VALUES", "CHART_NAME", "CHART_TAG", "COMPONENTS",
+    "CHANNEL_PREFIX",
+)
