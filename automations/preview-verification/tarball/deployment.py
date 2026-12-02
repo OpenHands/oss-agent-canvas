@@ -10,13 +10,19 @@ get what they need from environment variables the runner sets.
 import uuid
 
 # The repo whose PRs deploy a feature preview.
-DEPLOY_REPO = "example-org/deploy-repo"
+DEPLOY_REPO = "OpenHands/saas-deploy"
+
+# The automation-service webhook source a verify-this label arrives through. "github" is the
+# built-in GitHub integration; deployments that register a custom webhook (e.g. "github-events"
+# when the service listens behind a tunnel) override this in their private deployment.py.
+GITHUB_EVENT_SOURCE = "github-events"
 
 # The repo the runner clones at run time for the agent's prompt and scripts, at the ref the installer was given.
 PLUGIN_REPO = "https://github.com/OpenHands/oss-agent-canvas"
 
-# Source repo -> how its per-PR head reaches the preview. An image entry pins a per-PR image in DEPLOY_REPO and
-# the preview serves it; an env entry ships no image and needs no build wait, it only sets an env var from the head.
+# Source repo -> where its per-PR head is pinned in DEPLOY_REPO and where the preview serves it.
+# An image entry pins a Docker image under `values_key`; an env entry (has `env`) sets a single
+# env var, so its repo ships no image and needs no build wait.
 # Adding a source repo: add an entry here and re-run install_automation.py --update.
 TARGETS = {
     "OpenHands/enterprise": {
@@ -62,14 +68,12 @@ TARGETS = {
         "value_format": "{repo}@{sha}",
         "unset_value": "main",
         "agent_note": (
-            "This tells the agent-server it reads this as the ref it loads public skills from, so exercise the "
-            "change by starting conversations that trigger the skill."
+            "This change reaches the preview as the `EXTENSIONS_REF` env var, which the agent-server "
+            "reads as the ref it loads public skills from, so exercise it by starting conversations "
+            "that trigger the skill."
         ),
     },
 }
-
-# The event source the trigger listens on. Deployments behind a custom webhook override it.
-GITHUB_EVENT_SOURCE = "github"
 
 # Repos whose PRs can be verified on a fleet VM.
 VM_REPOS = ("OpenHands/enterprise",)
@@ -134,6 +138,6 @@ PRIVATE = (
 PRIVATE_TARGET_FIELDS = ("values_file",)
 PRIVATE_TERMS = ()
 PUBLIC = (
-    "TARGETS", "GITHUB_EVENT_SOURCE", "VM_REPOS", "OPENHANDS_CLOUD", "CHART_DIR", "CHART_VALUES", "CHART_NAME",
-    "CHART_TAG", "COMPONENTS", "CHANNEL_PREFIX",
+    "TARGETS", "VM_REPOS", "OPENHANDS_CLOUD", "CHART_DIR", "CHART_VALUES", "CHART_NAME", "CHART_TAG", "COMPONENTS",
+    "CHANNEL_PREFIX", "GITHUB_EVENT_SOURCE",
 )
