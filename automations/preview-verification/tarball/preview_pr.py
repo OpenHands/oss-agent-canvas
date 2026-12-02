@@ -142,9 +142,12 @@ def trigger_filter() -> str:
     def repo_list(repos: frozenset[str]) -> str:
         return ", ".join(f"'{repo}'" for repo in sorted(repos))
 
+    # `action == 'labeled'` matters: pull_request.unlabeled also carries the same
+    # `label` object, so without it every run's own drop_label() step would match
+    # this filter and start a doomed second run.
     return (
-        f"(contains([{repo_list(SOURCE_REPOS)}], repository.full_name) && label.name == '{VERIFY_LABEL}')"
-        f" || (contains([{repo_list(VM_REPOS)}], repository.full_name) && label.name == '{VERIFY_ON_VM_LABEL}')"
+        f"(contains([{repo_list(SOURCE_REPOS)}], repository.full_name) && action == 'labeled' && label.name == '{VERIFY_LABEL}')"
+        f" || (contains([{repo_list(VM_REPOS)}], repository.full_name) && action == 'labeled' && label.name == '{VERIFY_ON_VM_LABEL}')"
     )
 
 
