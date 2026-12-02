@@ -28,6 +28,7 @@ from preview_pr import (
     FEATURE_LABEL,
     DEPLOY_REPO,
     ENV_TARGETS,
+    GITHUB_TOKEN_SECRET,
     PIN_TARGETS,
     SOURCE_REPOS,
     TARGETS,
@@ -57,6 +58,17 @@ PROMPT_PATH = Path("plugins/preview-verification/scripts/verification_prompt.md"
 PLUGIN_MANIFEST = Path("plugins/preview-verification/.plugin/plugin.json")
 CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 AI_NOTE = "\n\n_This comment was posted by an AI agent (OpenHands) on behalf of the user._"
+
+# The OpenHands LLM proxies only serve requests whose leading system text starts with the
+# SDK's agent-identity sentence (see openhands.sdk.llm.utils.openhands_provider).
+# OPENHANDS_SYSTEM_IDENTITY. The SDK prepends it automatically only for the production
+# proxy URL, so lead with it here to stay correct on any proxy base URL.
+SIBLING_SYSTEM_PROMPT = (
+    "You are OpenHands agent, a helpful AI assistant that can interact"
+    " with a computer to solve tasks.\n\n"
+    "You choose which related pull requests a preview verification must deploy together with "
+    "the change under test. Answer only with the requested JSON list."
+)
 # Runs are capped at 30 minutes; these leave the agent about 10.
 IMAGE_WAIT_SECONDS = 8 * 60
 DEPLOY_WAIT_SECONDS = 12 * 60
@@ -295,7 +307,11 @@ def choose_siblings(workspace, github: GitHub, source_repo: str, pr: dict) -> li
     if not candidates:
         return []
     prompt = sibling_prompt(source_repo, pr, github.pr_files(source_repo, pr["number"]), candidates)
-    response = load_llm(workspace).completion([Message(role="user", content=[TextContent(text=prompt)])])
+    llm = load_llm(workspace)
+    response = llm.completion([
+        Message(role="system", content=[TextContent(text=SIBLING_SYSTEM_PROMPT)]),
+        Message(role="user", content=[TextContent(text=prompt)]),
+    ])
     text = "".join(part.text for part in response.message.content if isinstance(part, TextContent))
     by_ref = {(repo, other["number"]): other for repo, other, _ in candidates}
     return [
@@ -541,7 +557,7 @@ def verify_on_vm(workspace, github: GitHub, source_repo: str, source_pr: dict) -
         pin = Pin(source_repo, source_pr, TARGETS[source_repo])
         wait_for_images(github, [pin], budget.cap("wait for the image", IMAGE_WAIT_SECONDS))
         channel = channel_release.channel_name(source_repo, number)
-        release = channel_release.publish_release(channel, pin.tag, get_secret("github_token"), replicated_token)
+        release = channel_release.publish_release(channel, pin.tag, get_secret(GITHUB_TOKEN_SECRET), replicated_token)
         vm_fleet.run_operation(
             github, vm_fleet.CLEAN_INSTALL, instance, channel,
             budget.cap("reinstall the VM", vm_fleet.CLEAN_INSTALL_WAIT_SECONDS),
@@ -577,7 +593,7 @@ def main() -> None:
     # Everything runs inside the workspace so any failure still sends the completion callback.
     with open_workspace() as workspace:
         source_repo, source_pr, sender = labelled_pr(os.environ.get("AUTOMATION_EVENT_PAYLOAD", ""))
-        github = GitHub(lambda: get_secret("github_token"))
+        github = GitHub(lambda: get_secret(GITHUB_TOKEN_SECRET))
         label = triggering_label(github, source_repo, source_pr)
         authorize(github, source_repo, source_pr["number"], sender, label)
         if label == VERIFY_ON_VM_LABEL:

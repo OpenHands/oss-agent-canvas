@@ -12,6 +12,11 @@ import uuid
 # The repo whose PRs deploy a feature preview.
 DEPLOY_REPO = "OpenHands/saas-deploy"
 
+# The stored secret whose token the run uses for GitHub. The deploy repo is private and the
+# default GITHUB_TOKEN cannot see it, so this deployment registers GITHUB_OPENHANDS_SOFTWARE_FACTORY
+# (all-hands-bot with push+triage+pull on saas-deploy) and the run fetches that instead.
+GITHUB_TOKEN_SECRET = "GITHUB_OPENHANDS_SOFTWARE_FACTORY"
+
 # The automation-service webhook source a verify-this label arrives through. "github" is the
 # built-in GitHub integration; deployments that register a custom webhook (e.g. "github-events"
 # when the service listens behind a tunnel) override this in their private deployment.py.
@@ -139,5 +144,5 @@ PRIVATE_TARGET_FIELDS = ("values_file",)
 PRIVATE_TERMS = ()
 PUBLIC = (
     "TARGETS", "VM_REPOS", "OPENHANDS_CLOUD", "CHART_DIR", "CHART_VALUES", "CHART_NAME", "CHART_TAG", "COMPONENTS",
-    "CHANNEL_PREFIX", "GITHUB_EVENT_SOURCE",
+    "CHANNEL_PREFIX", "GITHUB_EVENT_SOURCE", "GITHUB_TOKEN_SECRET",
 )

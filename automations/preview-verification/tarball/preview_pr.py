@@ -24,8 +24,11 @@ import deployment
 from deployment import CHART_DIR, CHART_VALUES, KEYCLOAK_CLIENT_ID, KEYCLOAK_REALM, DEPLOY_REPO
 from deployment import TARGETS as TARGET_SPECS
 
+# The stored secret whose token the run uses for GitHub; the deploy repo is private, so this token
+# must see DEPLOY_REPO or the run fails fast naming this secret.
+GITHUB_TOKEN_SECRET = deployment.GITHUB_TOKEN_SECRET
+
 VERIFY_LABEL = "verify-this"
-GITHUB_TOKEN_SECRET = "GITHUB_TOKEN"  # the stored secret whose visibility the deploy repo needs
 VERIFY_ON_VM_LABEL = "verify-this-on-vm"
 FEATURE_LABEL = "feature"
 EVIDENCE_HEADING = "## 🔍 Preview Verification — "
