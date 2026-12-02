@@ -2,7 +2,7 @@ agent_profile_id: null
 enabled: true
 entrypoint: .venv/bin/python automation_main.py
 keep_alive: null
-model: null
+model: preview-verification
 name: Preview Verification
 observability_associations: null
 preset_metadata: null
