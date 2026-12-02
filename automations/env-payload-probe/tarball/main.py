@@ -1,4 +1,4 @@
-import json, os, urllib.request
+import json, os, urllib.request, urllib.error
 def fire_callback(status="COMPLETED", error=None):
     url = os.environ.get("AUTOMATION_CALLBACK_URL", "")
     if not url: return
@@ -11,9 +11,16 @@ def fire_callback(status="COMPLETED", error=None):
         }))
     except Exception as e: print(f"Callback error: {e}")
 try:
-    p = os.environ.get("AUTOMATION_EVENT_PAYLOAD", "")
-    keys = sorted(os.environ.keys())
-    ev_keys = [k for k in keys if "EVENT" in k.upper() or "PAYLOAD" in k.upper()]
-    fire_callback("FAILED", f"EV_KEYS={ev_keys} PAYLOAD_HEAD={p[:600]!r}")
+    base = os.environ.get("AGENT_SERVER_URL", "<unset>")
+    key = os.environ.get("SESSION_API_KEY", "")
+    tok_status = "<no base>"
+    if base:
+        req = urllib.request.Request(f"{base.rstrip('/')}/api/settings/secrets/github_token", headers={"X-Session-API-Key": key})
+        try:
+            with urllib.request.urlopen(req) as r:
+                tok_status = f"200 len={len(r.read())}"
+        except urllib.error.HTTPError as e:
+            tok_status = f"HTTP {e.code}"
+    fire_callback("FAILED", f"AGENT_SERVER_URL={base} SESSION_KEY_SET={bool(key)} github_token_fetch={tok_status}")
 except Exception as e:
     fire_callback("FAILED", str(e))

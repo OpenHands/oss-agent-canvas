@@ -16,11 +16,11 @@ timeout: 1800
 trigger:
   destination: dispatch_run
   filter: (contains(['OpenHands/OpenHands', 'OpenHands/automation', 'OpenHands/enterprise',
-    'OpenHands/extensions', 'OpenHands/software-agent-sdk', 'example-org/deploy-repo'],
+    'OpenHands/extensions', 'OpenHands/saas-deploy', 'OpenHands/software-agent-sdk'],
     repository.full_name) && label.name == 'verify-this') || (contains(['OpenHands/enterprise'],
     repository.full_name) && label.name == 'verify-this-on-vm')
   'on': '*'
-  source: github
+  source: github-events
   subject_key_expr: null
   turn_text_expr: null
   type: event
