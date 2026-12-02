@@ -11,15 +11,23 @@ def fire_callback(status="COMPLETED", error=None):
         }))
     except Exception as e: print(f"Callback error: {e}")
 try:
-    base = os.environ.get("AGENT_SERVER_URL", "").rstrip("/")
-    key = os.environ.get("SESSION_API_KEY", "")
-    results = {}
-    for name in ("ALL_HANDS_BOT_GITHUB_TOKEN", "all_hands_bot_github_token", "SLACK_BOT_TOKEN", "GITHUB_TOKEN_ISSUE_TRIAGE", "REPLICATED_API_TOKEN"):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(f"{base}/api/settings/secrets/{name}", headers={"X-Session-API-Key": key})) as r:
-                results[name] = f"200 len={len(r.read())}"
-        except urllib.error.HTTPError as e:
-            results[name] = f"HTTP {e.code}"
-    fire_callback("FAILED", f"probes={results}")
+    info = {k: os.environ.get(k) for k in ("AGENT_SERVER_URL", "AUTOMATION_MODEL", "LLM_MODEL", "LLM_BASE_URL") if os.environ.get(k)}
+    from openhands.sdk.workspace.remote.base import RemoteWorkspace
+    session_key = os.environ.get("OH_SESSION_API_KEYS_0") or os.environ.get("SESSION_API_KEY")
+    ws = RemoteWorkspace(host=os.environ["AGENT_SERVER_URL"], api_key=session_key,
+                         working_dir=os.path.expanduser(os.environ.get("WORKSPACE_BASE", "/workspace")))
+    llm = ws.get_llm()
+    key = getattr(llm, "api_key", "") or ""
+    info["profile_model"] = getattr(llm, "model", None)
+    info["profile_base_url"] = getattr(llm, "base_url", None)
+    info["profile_api_key"] = f"len={len(key)} prefix={key[:7]}..."
+    try:
+        from litellm import completion
+        resp = completion(model=llm.model, api_key=key, base_url=llm.base_url,
+                          messages=[{"role": "user", "content": "say ok"}], max_tokens=5)
+        info["live_completion"] = str(resp.choices[0].message.content)[:40]
+    except Exception as e:
+        info["live_completion"] = f"{type(e).__name__}: {str(e)[:200]}"
+    fire_callback("FAILED", f"probe={info}")
 except Exception as e:
-    fire_callback("FAILED", str(e))
+    fire_callback("FAILED", f"{type(e).__name__}: {str(e)[:250]}")
