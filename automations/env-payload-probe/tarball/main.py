@@ -11,10 +11,9 @@ def fire_callback(status="COMPLETED", error=None):
         }))
     except Exception as e: print(f"Callback error: {e}")
 try:
-    with open("/tmp/probe/env_dump.json", "w") as f:
-        json.dump({k: v for k, v in os.environ.items() if "EVENT" in k.upper() or "PAYLOAD" in k.upper() or k in ("AUTOMATION_RUN_ID","AGENT_SERVER_URL")}, f, indent=1)
-    print("payload:", os.environ.get("AUTOMATION_EVENT_PAYLOAD", "<unset>")[:2000])
-    fire_callback("COMPLETED")
+    p = os.environ.get("AUTOMATION_EVENT_PAYLOAD", "")
+    keys = sorted(os.environ.keys())
+    ev_keys = [k for k in keys if "EVENT" in k.upper() or "PAYLOAD" in k.upper()]
+    fire_callback("FAILED", f"EV_KEYS={ev_keys} PAYLOAD_HEAD={p[:600]!r}")
 except Exception as e:
-    print(f"ERROR: {e}", file=sys.stderr)
     fire_callback("FAILED", str(e))
