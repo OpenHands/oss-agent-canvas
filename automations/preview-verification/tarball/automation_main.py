@@ -395,7 +395,7 @@ def verify_deploy_pr(workspace, github: GitHub, pr: dict) -> None:
     """The labelled deploy-repo PR is the preview: make sure it has one, test it, and leave the PR open."""
     number = pr["number"]
     try:
-        required_secret(SCREENSHOT_TOKEN_SECRET)
+        note_screenshot_secret()
         if pr["base"]["ref"] != "main":
             raise PreviewError(f"feature previews are only built for PRs into main, and this PR targets `{pr['base']['ref']}`")
         if FEATURE_LABEL in {label["name"] for label in pr["labels"]}:
@@ -458,7 +458,7 @@ def verify(workspace, github: GitHub, source_repo: str, source_pr: dict) -> None
     number = source_pr["number"]
     preview = None
     try:
-        required_secret(SCREENSHOT_TOKEN_SECRET)
+        note_screenshot_secret()
         current = github.pull(source_repo, number)
         if reason := fork_reason(source_repo, current):
             raise PreviewError(reason)
@@ -501,6 +501,22 @@ def required_secret(name: str) -> str:
         return get_secret(name)
     except urllib.error.HTTPError as exc:
         raise PreviewError(f"The `{name}` secret is not available to the automation.") from exc
+
+
+def optional_secret(name: str) -> str | None:
+    """None when the deployment doesn't register the secret; PreviewError for anything else."""
+    try:
+        return get_secret(name)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+def note_screenshot_secret() -> None:
+    """Evidence works without the screenshot bot token; only uploads are skipped."""
+    if optional_secret(SCREENSHOT_TOKEN_SECRET) is None:
+        print(f"note: {SCREENSHOT_TOKEN_SECRET} is not registered; evidence will be text-only", flush=True)
 
 
 def verify_on_vm(workspace, github: GitHub, source_repo: str, source_pr: dict) -> None:
