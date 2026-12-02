@@ -17,10 +17,10 @@ try:
     ws = RemoteWorkspace(host=os.environ["AGENT_SERVER_URL"], api_key=session_key,
                          working_dir=os.path.expanduser(os.environ.get("WORKSPACE_BASE", "/workspace")))
     llm = ws.get_llm()
-    key = getattr(llm, "api_key", "") or ""
+    key = getattr(llm, "api_key", None); key = (key.get_secret_value() if hasattr(key, "get_secret_value") else (key or ""))
     info["profile_model"] = getattr(llm, "model", None)
     info["profile_base_url"] = getattr(llm, "base_url", None)
-    info["profile_api_key"] = f"len={len(key)} prefix={key[:7]}..."
+    info["profile_api_key"] = f"len={len(key)} prefix={str(key)[:7]}..."
     try:
         from litellm import completion
         resp = completion(model=llm.model, api_key=key, base_url=llm.base_url,
