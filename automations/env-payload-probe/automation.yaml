@@ -1,0 +1,24 @@
+agent_profile_id: null
+enabled: true
+entrypoint: python3 main.py
+keep_alive: null
+model: null
+name: Env Payload Probe
+observability_associations: null
+preset_metadata: null
+prompt: null
+setup_script_path: null
+state: ACTIVE
+tarball_source:
+  type: internal
+  url: null
+timeout: 300
+trigger:
+  destination: dispatch_run
+  filter: repository.full_name == 'OpenHands/extensions'
+  'on': '*'
+  source: github-events
+  subject_key_expr: null
+  turn_text_expr: null
+  type: event
+  wake_agent: true

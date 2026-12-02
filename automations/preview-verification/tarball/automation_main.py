@@ -77,14 +77,16 @@ def load_config() -> dict:
 
 
 def labelled_pr(event_payload: str) -> tuple[str, dict, str]:
-    # Two event shapes reach here. The built-in `github` source hands scripts its parsed GitHub model under
-    # `event` (with `action`). A custom webhook source instead wraps the raw GitHub payload under `payload` and
-    # carries the bare action (e.g. "labeled") under `_event_key`. Either way the webhook's top-level `label` is
+    # Three event shapes reach here. The built-in `github` source hands scripts its parsed GitHub model under
+    # `event` (with `action`). A custom webhook source wraps the raw GitHub payload under `payload` and
+    # usually carries the bare action (e.g. "labeled") under `_event_key`; an OpenHands server that
+    # relays the provider webhook keeps that raw payload verbatim, so its top-level `action` (and
+    # `_event_key`, when absent) is the thing to read. Either way the webhook's top-level `label` is
     # dropped, so check the PR's own labels.
     message = json.loads(event_payload or "{}")
     if "payload" in message:
         event = message.get("payload") or {}
-        action = message.get("_event_key")
+        action = message.get("_event_key") or event.get("action")
     else:
         event = message.get("event") or {}
         action = event.get("action")
