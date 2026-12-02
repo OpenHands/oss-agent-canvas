@@ -57,6 +57,13 @@ PROMPT_PATH = Path("plugins/preview-verification/scripts/verification_prompt.md"
 PLUGIN_MANIFEST = Path("plugins/preview-verification/.plugin/plugin.json")
 CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 AI_NOTE = "\n\n_This comment was posted by an AI agent (OpenHands) on behalf of the user._"
+
+# Some LLM proxies (e.g. glm-5.2) reject requests whose first message is role=user, so every
+# direct completion call starts with a system message.
+SIBLING_SYSTEM_PROMPT = (
+    "You choose which related pull requests a preview verification must deploy together with "
+    "the change under test. Answer only with the requested JSON list."
+)
 # Runs are capped at 30 minutes; these leave the agent about 10.
 IMAGE_WAIT_SECONDS = 8 * 60
 DEPLOY_WAIT_SECONDS = 12 * 60
@@ -295,7 +302,11 @@ def choose_siblings(workspace, github: GitHub, source_repo: str, pr: dict) -> li
     if not candidates:
         return []
     prompt = sibling_prompt(source_repo, pr, github.pr_files(source_repo, pr["number"]), candidates)
-    response = load_llm(workspace).completion([Message(role="user", content=[TextContent(text=prompt)])])
+    llm = load_llm(workspace)
+    response = llm.completion([
+        Message(role="system", content=[TextContent(text=SIBLING_SYSTEM_PROMPT)]),
+        Message(role="user", content=[TextContent(text=prompt)]),
+    ])
     text = "".join(part.text for part in response.message.content if isinstance(part, TextContent))
     by_ref = {(repo, other["number"]): other for repo, other, _ in candidates}
     return [
