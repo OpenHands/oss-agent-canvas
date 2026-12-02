@@ -286,8 +286,8 @@ def test_installer_tarball_runs_with_bundled_config(preview_pr, tmp_path, monkey
     assert bundled.load_config() == {"ref": "main"}
     assert installer.build_trigger() == {
         "type": "event",
-        "source": "github",
-        "on": "pull_request.labeled",
+        "source": dep.GITHUB_EVENT_SOURCE,
+        "on": "*",
         "filter": preview_pr.trigger_filter(),
     }
 
@@ -653,6 +653,36 @@ def test_verify_runs_on_an_env_pinned_repo_without_waiting_for_an_image(runner, 
     assert ("wait_for_images", ["env"]) in calls
     assert ("wait_for_preview", "/") in calls
     assert github.closed == [2617]
+
+
+# --- Custom-source event shape (commit 2) ---
+
+
+def _custom_event(repo="OpenHands/enterprise", labels=("type: fix", "verify-this"), event_key="labeled"):
+    """A custom webhook source message: the raw GitHub payload under `payload`, the bare action under `_event_key`."""
+    pr = {**SOURCE_PR, "labels": [{"name": name, "color": ""} for name in labels]}
+    return json.dumps({
+        "_event_key": event_key,
+        "payload": {
+            "action": "labeled",
+            "label": {"name": labels[-1]},
+            "number": pr["number"],
+            "pull_request": pr,
+            "repository": {"full_name": repo},
+            "sender": {"login": "someone"},
+        },
+    })
+
+
+def test_labelled_pr_accepts_a_custom_webhook_source_event(runner):
+    repo, pr, sender = runner.labelled_pr(_custom_event())
+    assert (repo, sender) == ("OpenHands/enterprise", "someone")
+    assert (pr["number"], pr["head"]["sha"]) == (1071, SOURCE_PR["head"]["sha"])
+
+
+def test_labelled_pr_rejects_a_custom_event_without_the_label(runner, preview_pr):
+    with pytest.raises(preview_pr.PreviewError):
+        runner.labelled_pr(_custom_event(labels=("bug",)))
 
 
 def test_task_lists_prs_deployed_with_the_change(runner, preview_pr):

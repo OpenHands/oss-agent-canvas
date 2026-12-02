@@ -77,13 +77,21 @@ def load_config() -> dict:
 
 
 def labelled_pr(event_payload: str) -> tuple[str, dict, str]:
-    # The service hands scripts its parsed GitHub model, which drops the webhook's
-    # top-level `label`, so check the PR's labels instead.
-    event = json.loads(event_payload or "{}").get("event") or {}
+    # Two event shapes reach here. The built-in `github` source hands scripts its parsed GitHub model under
+    # `event` (with `action`). A custom webhook source instead wraps the raw GitHub payload under `payload` and
+    # carries the bare action (e.g. "labeled") under `_event_key`. Either way the webhook's top-level `label` is
+    # dropped, so check the PR's own labels.
+    message = json.loads(event_payload or "{}")
+    if "payload" in message:
+        event = message.get("payload") or {}
+        action = message.get("_event_key")
+    else:
+        event = message.get("event") or {}
+        action = event.get("action")
     repo = (event.get("repository") or {}).get("full_name")
     pr = event.get("pull_request") or {}
     labels = {label.get("name") for label in pr.get("labels") or []}
-    if repo not in SOURCE_REPOS or event.get("action") != "labeled" or not labels & {VERIFY_LABEL, VERIFY_ON_VM_LABEL}:
+    if repo not in SOURCE_REPOS or action != "labeled" or not labels & {VERIFY_LABEL, VERIFY_ON_VM_LABEL}:
         raise PreviewError(
             f"Expected a `{VERIFY_LABEL}` or `{VERIFY_ON_VM_LABEL}` pull_request.labeled event from {sorted(SOURCE_REPOS)}"
         )
