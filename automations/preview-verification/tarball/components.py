@@ -99,6 +99,27 @@ def image_overrides(version_files: dict[str, str], targets: dict) -> dict[str, s
     return overrides
 
 
+def env_overrides(version_files: dict[str, str], targets: dict) -> dict[str, str]:
+    """Env var -> the value a preview's version file sets for it. `targets` maps repo -> EnvTarget."""
+    overrides = {}
+    for target in targets.values():
+        value = yaml_scalars(version_files[target.values_file]).get(f"{target.values_key}.{target.env}")
+        if value:
+            overrides[target.env] = value
+    return overrides
+
+
+def env_rows(targets: dict, overrides: dict[str, str], pinned_by: dict[str, str], unset_source: str) -> list[Row]:
+    """One row per env-pinned component: the value set for this preview, or what it defaults to when unset."""
+    rows = []
+    for target in targets.values():
+        if target.env in overrides:
+            rows.append(Row(target.label, overrides[target.env], pinned_by.get(target.env, "set for this preview")))
+        else:
+            rows.append(Row(target.label, target.unset_value, unset_source))
+    return rows
+
+
 def component_rows(defaults: dict[str, list[str]], overrides: dict[str, str], pinned_by: dict[str, str], default_source: str) -> list[Row]:
     rows = []
     for label, image in COMPONENTS:
@@ -112,10 +133,13 @@ def component_rows(defaults: dict[str, list[str]], overrides: dict[str, str], pi
     return rows
 
 
-def preview_rows(github, preview: int, targets: dict, pins: list) -> list[Row]:
+def preview_rows(github, preview: int, targets: dict, env_targets: dict, pins: list) -> list[Row]:
     """The components of a feature preview: its version files and Chart.lock, and the chart those lock to."""
     head = github.pull(DEPLOY_REPO, preview)["head"]["sha"]
-    version_files = {path: github.file_text(DEPLOY_REPO, path, head) for path in sorted({t.values_file for t in targets.values()})}
+    version_files = {
+        path: github.file_text(DEPLOY_REPO, path, head)
+        for path in sorted({t.values_file for t in {*targets.values(), *env_targets.values()}})
+    }
     versions = sorted({
         locked_chart_version(github.file_text(DEPLOY_REPO, f"{posixpath.dirname(path)}/Chart.lock", head))
         for path in version_files
@@ -125,10 +149,19 @@ def preview_rows(github, preview: int, targets: dict, pins: list) -> list[Row]:
     rows = component_rows(
         chart_image_tags(chart_files),
         image_overrides(version_files, targets),
-        {pin.target.image: f"pinned: {pin.ref}" for pin in pins},
+        {pin.target.image: f"pinned: {pin.ref}" for pin in pins if pin.target.kind == "image"},
         f"chart default ({CHART_NAME} {chart})",
     )
-    return [*rows, Row("OpenHands chart", chart, "locked in the preview's Chart.lock")]
+    return [
+        *rows,
+        *env_rows(
+            env_targets,
+            env_overrides(version_files, env_targets),
+            {pin.target.env: f"pinned: {pin.ref}" for pin in pins if pin.target.kind == "env"},
+            f"chart default: the agent-server loads public skills from main ({CHART_NAME} {chart})",
+        ),
+        Row("OpenHands chart", chart, "locked in the preview's Chart.lock"),
+    ]
 
 
 def vm_rows(commit: str, values_files: list[str], channel: str, pin_image: str, pin_tag: str, pin_ref: str) -> list[Row]:
