@@ -25,6 +25,7 @@ from deployment import CHART_DIR, CHART_VALUES, KEYCLOAK_CLIENT_ID, KEYCLOAK_REA
 from deployment import TARGETS as TARGET_SPECS
 
 VERIFY_LABEL = "verify-this"
+GITHUB_TOKEN_SECRET = "GITHUB_TOKEN"  # the stored secret whose visibility the deploy repo needs
 VERIFY_ON_VM_LABEL = "verify-this-on-vm"
 FEATURE_LABEL = "feature"
 EVIDENCE_HEADING = "## 🔍 Preview Verification — "
@@ -467,8 +468,19 @@ class GitHub:
         source = pins[0]
         branch = f"verify-{source.repo.split('/')[1].lower()}-{source.pr['number']}"
         owner = DEPLOY_REPO.split("/")[0]
+        try:
+            leftovers = self.request("GET", f"/repos/{DEPLOY_REPO}/pulls?state=open&head={owner}:{branch}")
+        except urllib.error.HTTPError as exc:
+            # A token that cannot see the private deploy repo gets 404 on this listing. Any other call
+            # would fail the same way, so fail fast with how to fix the token instead of a bare 404.
+            if exc.code == 404 and self.permission(DEPLOY_REPO, "this-token-has-no-github-login") == "none":
+                raise PreviewError(
+                    f"`{GITHUB_TOKEN_SECRET}` cannot see {DEPLOY_REPO}, so no preview can be opened. "
+                    "Grant that token access to the deploy repo (or install it as a fine-grained PAT there)."
+                )
+            raise
         # A new PR number means a new preview, so readiness can rely on server start times.
-        for leftover in self.request("GET", f"/repos/{DEPLOY_REPO}/pulls?state=open&head={owner}:{branch}"):
+        for leftover in leftovers or []:
             self.request("PATCH", f"/repos/{DEPLOY_REPO}/pulls/{leftover['number']}", {"state": "closed"})
         main_sha = self.request("GET", f"/repos/{DEPLOY_REPO}/git/ref/heads/main")["object"]["sha"]
         try:
