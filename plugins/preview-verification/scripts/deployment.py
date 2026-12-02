@@ -15,7 +15,8 @@ DEPLOY_REPO = "example-org/deploy-repo"
 # The repo the runner clones at run time for the agent's prompt and scripts, at the ref the installer was given.
 PLUGIN_REPO = "https://github.com/OpenHands/oss-agent-canvas"
 
-# Source repo -> where its per-PR image is pinned in DEPLOY_REPO and where the preview serves it.
+# Source repo -> how its per-PR head reaches the preview. An image entry pins a per-PR image in DEPLOY_REPO and
+# the preview serves it; an env entry ships no image and needs no build wait, it only sets an env var from the head.
 # Adding a source repo: add an entry here and re-run install_automation.py --update.
 TARGETS = {
     "OpenHands/enterprise": {
@@ -53,7 +54,22 @@ TARGETS = {
             "so exercise the change by starting conversations there."
         ),
     },
+    "OpenHands/extensions": {
+        "env": "EXTENSIONS_REF",
+        "label": "Extensions skills",
+        "values_file": "example/app/version.yaml",
+        "values_key": "global.agentServerEnv",
+        "value_format": "{repo}@{sha}",
+        "unset_value": "main",
+        "agent_note": (
+            "This tells the agent-server it reads this as the ref it loads public skills from, so exercise the "
+            "change by starting conversations that trigger the skill."
+        ),
+    },
 }
+
+# The event source the trigger listens on. Deployments behind a custom webhook override it.
+GITHUB_EVENT_SOURCE = "github"
 
 # Repos whose PRs can be verified on a fleet VM.
 VM_REPOS = ("OpenHands/enterprise",)
@@ -118,6 +134,6 @@ PRIVATE = (
 PRIVATE_TARGET_FIELDS = ("values_file",)
 PRIVATE_TERMS = ()
 PUBLIC = (
-    "TARGETS", "VM_REPOS", "OPENHANDS_CLOUD", "CHART_DIR", "CHART_VALUES", "CHART_NAME", "CHART_TAG", "COMPONENTS",
-    "CHANNEL_PREFIX",
+    "TARGETS", "GITHUB_EVENT_SOURCE", "VM_REPOS", "OPENHANDS_CLOUD", "CHART_DIR", "CHART_VALUES", "CHART_NAME",
+    "CHART_TAG", "COMPONENTS", "CHANNEL_PREFIX",
 )

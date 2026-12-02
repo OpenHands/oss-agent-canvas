@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from deployment import GITHUB_EVENT_SOURCE
 from preview_pr import trigger_filter
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -43,7 +44,10 @@ BUNDLED_FILES = {
 
 
 def build_trigger() -> dict:
-    return {"type": "event", "source": "github", "on": "pull_request.labeled", "filter": trigger_filter()}
+    # A custom source exposes the bare action (e.g. "labeled") as the event key, so the dotted
+    # `pull_request.labeled` would never match; subscribe to every event with `on: "*"` and let the
+    # filter do the real matching. For the built-in `github` source `"*"` is just as correct.
+    return {"type": "event", "source": GITHUB_EVENT_SOURCE, "on": "*", "filter": trigger_filter()}
 
 
 def build_tarball(config: dict, deployment_file: Path = SCRIPTS_DIR / "deployment.py") -> bytes:
