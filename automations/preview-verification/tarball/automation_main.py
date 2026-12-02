@@ -25,10 +25,8 @@ import vm_fleet
 from deployment import PLUGIN_REPO
 from components import Row, attach_section, plugin_row, preview_rows, render_section, running_row, vm_rows
 from preview_pr import (
-    ENV_TARGETS,
     FEATURE_LABEL,
     DEPLOY_REPO,
-    PIN_TARGETS,
     SOURCE_REPOS,
     TARGETS,
     TRIGGER_PERMISSIONS,
@@ -182,30 +180,17 @@ def build_task(
             "Read its diff to see what it deploys (pinned image tags, values) and follow the upstream PRs it references."
         )
     else:
-        target = PIN_TARGETS[source_repo]
-        if target.kind == "env":
-            deployed = (
-                f"- The preview is already deployed and loads that head as `{target.env}={target.value(source_repo, source_pr['head']['sha'])}` "
-                "in every conversation sandbox the preview starts; there is no image or served path for this change."
-            )
-            if target.agent_note:
-                deployed += f"\n- {target.agent_note}"
-        else:
-            deployed = (
-                f"- The preview is already deployed and runs that head as `{target.image}`, "
-                f"served at {app_url(preview)}{target.served_at}"
-            )
-            if target.agent_note:
-                deployed += f"\n- {target.agent_note}"
+        target = TARGETS[source_repo]
+        deployed = (
+            f"- The preview is already deployed and runs that head as `{target.image}`, "
+            f"served at {app_url(preview)}{target.served_at}"
+        )
+        if target.agent_note:
+            deployed += f"\n- {target.agent_note}"
         if siblings:
             deployed += "\n- Deployed with it, because the change needs them, so test the combined behavior:" + "".join(
                 f"\n  - {pin.pr['html_url']} ({pin.ref}, `{pin.pr['title']}`), head {pin.pr['head']['sha']}, "
-                + (
-                    f"as `{pin.target.env}={pin.value}` in every conversation sandbox (no image, no served path)"
-                    if pin.target.kind == "env"
-                    else f"as `{pin.target.image}` served at {app_url(preview)}{pin.target.served_at}"
-                )
-                + f". Why: {pin.reason}"
+                f"as `{pin.target.image}` served at {app_url(preview)}{pin.target.served_at}. Why: {pin.reason}"
                 for pin in siblings
             )
     if not vm_instance:
@@ -259,7 +244,7 @@ def sibling_candidates(github: GitHub, source_repo: str, pr: dict) -> list[tuple
     refs = pr_references(f"{pr['title']}\n{pr.get('body') or ''}") | github.cross_referencing_prs(source_repo, pr["number"])
     candidates = []
     for repo, number in sorted(refs):
-        if repo == source_repo or repo not in PIN_TARGETS:
+        if repo == source_repo or repo not in TARGETS:
             continue
         try:
             other = github.pull(repo, number)
@@ -284,20 +269,15 @@ def choose_siblings(workspace, github: GitHub, source_repo: str, pr: dict) -> li
     text = "".join(part.text for part in response.message.content if isinstance(part, TextContent))
     by_ref = {(repo, other["number"]): other for repo, other, _ in candidates}
     return [
-        Pin(repo, by_ref[(repo, number)], PIN_TARGETS[repo], reason)
+        Pin(repo, by_ref[(repo, number)], TARGETS[repo], reason)
         for repo, number, reason in parse_sibling_choice(text, candidates)
     ]
 
 
 def wait_for_images(github: GitHub, pins: list[Pin], timeout: float) -> None:
-    """Wait for every pinned image within one shared deadline; a sibling's failure names that sibling.
-
-    Env pins set an env var from the PR head, so there is no image to wait for.
-    """
+    """Wait for every pinned image within one shared deadline; a sibling's failure names that sibling."""
     deadline = time.monotonic() + timeout
     for pin in pins:
-        if pin.target.kind == "env":
-            continue
         current = github.pull(pin.repo, pin.pr["number"])
         sha = pin.pr["head"]["sha"]
         try:
@@ -391,10 +371,7 @@ def verify_deploy_pr(workspace, github: GitHub, pr: dict) -> None:
             since = time.time()
             github.add_label(DEPLOY_REPO, number, FEATURE_LABEL)
         wait_for_preview(number, since, "/", DEPLOY_WAIT_SECONDS)
-        rows = [
-            *safe_rows("Components", lambda: preview_rows(github, number, TARGETS, ENV_TARGETS, [])),
-            running_row(app_url(number)),
-        ]
+        rows = [*safe_rows("Components", lambda: preview_rows(github, number, TARGETS, [])), running_row(app_url(number))]
         comment = run_and_publish_evidence(workspace, github, DEPLOY_REPO, number, {
             "source_repo": DEPLOY_REPO,
             "source_pr": pr,
@@ -438,7 +415,7 @@ def verify(workspace, github: GitHub, source_repo: str, source_pr: dict) -> None
     if source_repo == DEPLOY_REPO:
         verify_deploy_pr(workspace, github, source_pr)
         return
-    target = TARGETS.get(source_repo)  # None for an env-pinned repo: its PR ships no image.
+    target = TARGETS[source_repo]
     number = source_pr["number"]
     preview = None
     try:
@@ -447,23 +424,18 @@ def verify(workspace, github: GitHub, source_repo: str, source_pr: dict) -> None
         if reason := fork_reason(source_repo, current):
             raise PreviewError(reason)
         siblings = choose_siblings(workspace, github, source_repo, current)
-        pins = [Pin(source_repo, source_pr, PIN_TARGETS[source_repo]), *siblings]
+        pins = [Pin(source_repo, source_pr, target), *siblings]
         wait_for_images(github, pins, IMAGE_WAIT_SECONDS)
         pinned_at = time.time()
         preview = github.open_preview_pr(pins)
-        wait_for_preview(preview, pinned_at, target.readiness_path if target else "/", DEPLOY_WAIT_SECONDS)
-        rows = [
-            *safe_rows("Components", lambda: preview_rows(github, preview, TARGETS, ENV_TARGETS, pins)),
-            running_row(app_url(preview)),
-        ]
-        task = build_task(evidence_instructions(source_repo, number), "", source_repo, source_pr, preview, os.environ.get("AUTOMATION_RUN_ID", ""), siblings)
+        wait_for_preview(preview, pinned_at, target.readiness_path, DEPLOY_WAIT_SECONDS)
+        rows = [*safe_rows("Components", lambda: preview_rows(github, preview, TARGETS, pins)), running_row(app_url(preview))]
         comment = run_and_publish_evidence(workspace, github, source_repo, number, {
             "source_repo": source_repo,
             "source_pr": source_pr,
             "preview": preview,
             "run_id": os.environ.get("AUTOMATION_RUN_ID", ""),
             "siblings": siblings,
-            "task": task,
         }, rows)
         if not comment:
             note = f"Preview verification finished without an evidence comment; see {DEPLOY_REPO}#{preview}."
@@ -478,11 +450,11 @@ def verify(workspace, github: GitHub, source_repo: str, source_pr: dict) -> None
         else:
             note = "Preview verification could not run, and stopped before a preview was created; the automation run log has the details."
         github.comment(source_repo, number, note + AI_NOTE)
-        drop_label(github, source_repo, number, VERIFY_LABEL)
         raise
     finally:
         if preview:
             github.close_preview_pr(preview)
+        drop_label(github, source_repo, number, VERIFY_LABEL)
 
 
 def required_secret(name: str) -> str:
