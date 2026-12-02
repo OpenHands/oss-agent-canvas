@@ -1,0 +1,25 @@
+{
+  "project_id": "YOUR_LAMINAR_PROJECT_UUID",
+  "signal_id": "YOUR_SIGNAL_UUID",
+  "laminar_base_url": "https://laminar-api.app.all-hands.dev",
+  "app_url": "https://laminar.app.all-hands.dev",
+  "llm_base_url": "https://llm-proxy.eval.all-hands.dev",
+  "repository": "OpenHands/oss-agent-canvas",
+  "checkout": "/private/existing-canonical-repository",
+  "base_branch": "main",
+  "github_token_secret": "GITHUB_TOKEN",
+  "credentials_file": "/private/automation-improvement/credentials.json",
+  "state_dir": "/private/automation-improvement/state",
+  "triage_model": "openai/gpt-6-luna",
+  "max_inference_cost_usd": 100,
+  "max_run_seconds": 10800,
+  "triage_agent_profile": null,
+  "triage_agent": {
+    "effort": "low",
+    "max_iterations": 40,
+    "max_run_seconds": 600,
+    "max_output_tokens": 16384
+  },
+  "repositories": {},
+  "work_scope": "any_authorized"
+}
