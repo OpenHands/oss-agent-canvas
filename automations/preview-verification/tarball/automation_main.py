@@ -58,9 +58,13 @@ PLUGIN_MANIFEST = Path("plugins/preview-verification/.plugin/plugin.json")
 CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 AI_NOTE = "\n\n_This comment was posted by an AI agent (OpenHands) on behalf of the user._"
 
-# Some LLM proxies (e.g. glm-5.2) reject requests whose first message is role=user, so every
-# direct completion call starts with a system message.
+# The OpenHands LLM proxies only serve requests whose leading system text starts with the
+# SDK's agent-identity sentence (see openhands.sdk.llm.utils.openhands_provider).
+# OPENHANDS_SYSTEM_IDENTITY. The SDK prepends it automatically only for the production
+# proxy URL, so lead with it here to stay correct on any proxy base URL.
 SIBLING_SYSTEM_PROMPT = (
+    "You are OpenHands agent, a helpful AI assistant that can interact"
+    " with a computer to solve tasks.\n\n"
     "You choose which related pull requests a preview verification must deploy together with "
     "the change under test. Answer only with the requested JSON list."
 )
