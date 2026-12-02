@@ -334,15 +334,27 @@ def embed_screenshots(body: str) -> str:
 
 
 def get_secret(name: str) -> str:
-    """Fetch a stored secret from the agent server (local Canvas) or the cloud API."""
+    """Fetch a stored secret from the agent server (local Canvas) or the cloud API.
+
+    Falls back to the uppercased name, because deployments register the same secret
+    under either casing (e.g. `github_token` in the docs, `GITHUB_TOKEN` on this box).
+    """
     key = os.environ.get("SESSION_API_KEY") or os.environ.get("OH_SESSION_API_KEYS_0", "")
     if url := os.environ.get("AGENT_SERVER_URL", "").rstrip("/"):
-        url = f"{url}/api/settings/secrets/{name}"
+        base = f"{url}/api/settings/secrets"
     else:
         api = os.environ["OPENHANDS_CLOUD_API_URL"].rstrip("/")
-        url = f"{api}/api/v1/sandboxes/{os.environ['SANDBOX_ID']}/settings/secrets/{name}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Session-API-Key": key})) as r:
-        return r.read().decode().strip()
+        base = f"{api}/api/v1/sandboxes/{os.environ['SANDBOX_ID']}/settings/secrets"
+    for candidate in (name, name.upper()):
+        try:
+            with urllib.request.urlopen(
+                urllib.request.Request(f"{base}/{candidate}", headers={"X-Session-API-Key": key})
+            ) as r:
+                return r.read().decode().strip()
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404 or candidate == name.upper():
+                raise
+    raise RuntimeError("unreachable")  # the loop either returns or raises on its last iteration
 
 
 def rate_limit_wait(exc: urllib.error.HTTPError, attempt: int) -> float | None:
