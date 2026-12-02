@@ -191,7 +191,7 @@ def test_tags_follow_each_repo_ci(preview_pr):
 
 
 def test_trigger_filter_matches_verify_this_in_every_target_repo_and_the_vm_label_only_in_enterprise(preview_pr):
-    repos = ", ".join(f"'{repo}'" for repo in sorted({*preview_pr.TARGETS, DEPLOY_REPO}))
+    repos = ", ".join(f"'{repo}'" for repo in sorted({*preview_pr.PIN_TARGETS, DEPLOY_REPO}))
     assert preview_pr.trigger_filter() == (
         f"(contains([{repos}], repository.full_name)"
         " && label.name == 'verify-this')"
@@ -447,6 +447,214 @@ def test_pin_tag_follows_the_target_format(preview_pr):
     assert sdk.ref == "OpenHands/software-agent-sdk#1"
 
 
+# --- Env-var pins (e.g. EXTENSIONS_REF) ---
+
+EXTENSIONS_PR = {
+    "number": 812,
+    "title": "feat: add a code-review skill",
+    "html_url": "https://github.com/OpenHands/extensions/pull/812",
+    "head": {"sha": "cafebabe0123456789abcdef0123456789abcdef", "repo": {"full_name": "OpenHands/extensions"}},
+    "body": "Depends on OpenHands/enterprise#1071.",
+}
+
+# A version.yaml whose env map already holds an EXTENSIONS_REF pin and a comment, to be replaced.
+ENV_VALUES = """\
+# Staging uses the chart defaults — no pins here on purpose.
+global:
+  agentServerEnv:
+    # Temporary: OpenHands/extensions#800 (old). Remove to return to the chart default.
+    EXTENSIONS_REF: "OpenHands/extensions@0000000000000000000000000000000000000000"
+"""
+
+
+def test_an_env_target_is_not_an_image_target(preview_pr):
+    assert preview_pr.ENV_TARGETS["OpenHands/extensions"].kind == "env"
+    assert preview_pr.TARGETS["OpenHands/enterprise"].kind == "image"
+    assert "OpenHands/extensions" not in preview_pr.TARGETS
+    assert set(preview_pr.PIN_TARGETS) == set(preview_pr.TARGETS) | set(preview_pr.ENV_TARGETS)
+
+
+def test_an_env_pin_values_the_repo_at_the_head_sha(preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    sha = EXTENSIONS_PR["head"]["sha"]
+    assert extensions.value("OpenHands/extensions", sha) == f"OpenHands/extensions@{sha}"
+    assert extensions.pin_text(extensions.value("OpenHands/extensions", sha)) == f"EXTENSIONS_REF=OpenHands/extensions@{sha}"
+    pin = preview_pr.Pin("OpenHands/extensions", EXTENSIONS_PR, extensions)
+    assert pin.value == f"OpenHands/extensions@{sha}"
+    assert preview_pr.pin_summary(pin) == f"EXTENSIONS_REF=OpenHands/extensions@{sha}"
+
+
+def test_pin_env_replaces_an_existing_value_and_its_comment(preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    pinned = preview_pr.pin_env(ENV_VALUES, extensions, "OpenHands/extensions@new", "OpenHands/extensions#812")
+    assert pinned == ENV_VALUES.split("    # Temporary")[0] + (
+        "    # Temporary: OpenHands/extensions#812\n"
+        '    EXTENSIONS_REF: "OpenHands/extensions@new"\n'
+    )
+
+
+def test_pin_env_joins_an_existing_env_map(preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    values = "global:\n  agentServerEnv:\n    OTHER_REF: \"x\"\n"
+    assert preview_pr.pin_env(values, extensions, "OpenHands/extensions@new", "OpenHands/extensions#812") == (
+        "global:\n"
+        "  agentServerEnv:\n"
+        "    # Temporary: OpenHands/extensions#812\n"
+        '    EXTENSIONS_REF: "OpenHands/extensions@new"\n'
+        '    OTHER_REF: "x"\n'
+    )
+
+
+def test_pin_env_expands_an_empty_env_map(preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    values = "# no pins on purpose\nglobal:\n  agentServerEnv: {}\n"
+    assert preview_pr.pin_env(values, extensions, "OpenHands/extensions@new", "OpenHands/extensions#812") == (
+        "# no pins on purpose\n"
+        "global:\n"
+        "  agentServerEnv:\n"
+        "    # Temporary: OpenHands/extensions#812\n"
+        '    EXTENSIONS_REF: "OpenHands/extensions@new"\n'
+    )
+
+
+def test_pin_env_adds_the_map_under_an_existing_global(preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    values = "global:\n  something: 1\n"
+    assert preview_pr.pin_env(values, extensions, "OpenHands/extensions@new", "OpenHands/extensions#812") == (
+        "global:\n"
+        "  agentServerEnv:\n"
+        "    # Temporary: OpenHands/extensions#812\n"
+        '    EXTENSIONS_REF: "OpenHands/extensions@new"\n'
+        "  something: 1\n"
+    )
+
+
+def test_pin_env_fails_without_the_top_level_key(preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    with pytest.raises(preview_pr.PreviewError):
+        preview_pr.pin_env("other:\n  x: 1\n", extensions, "OpenHands/extensions@new", "n")
+
+
+def test_env_and_image_pins_in_one_file_compose_in_either_order(preview_pr):
+    enterprise = preview_pr.TARGETS["OpenHands/enterprise"]
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    base = STAGING_VALUES + "global:\n  agentServerEnv: {}\n"
+    a = preview_pr.pin_env(preview_pr.pin_image(base, enterprise, "sha-a331715a", "e"), extensions, "OpenHands/extensions@x", "x")
+    b = preview_pr.pin_image(preview_pr.pin_env(base, extensions, "OpenHands/extensions@x", "x"), enterprise, "sha-a331715a", "e")
+    assert a == b
+    assert "    tag: sha-a331715a\n" in a
+    assert '    # Temporary: x\n    EXTENSIONS_REF: "OpenHands/extensions@x"\n' in a
+
+
+def test_task_tells_agent_how_an_env_pinned_change_reaches_the_preview(runner):
+    task = runner.build_task("PROMPT", "", "OpenHands/extensions", EXTENSIONS_PR, 1850, "run1")
+    sha = EXTENSIONS_PR["head"]["sha"]
+    assert f"loads that head as `EXTENSIONS_REF=OpenHands/extensions@{sha}` in every conversation sandbox the preview starts" in task
+    assert "there is no image or served path for this change" in task
+    assert "the ref it loads public skills from" in task
+    assert "served at https://pr-1850" not in task.split("Change under test")[1].split("Smoke command")[0]
+
+
+def test_task_describes_an_env_pinned_sibling_without_a_served_path(runner, preview_pr):
+    sibling = preview_pr.Pin("OpenHands/extensions", EXTENSIONS_PR, preview_pr.ENV_TARGETS["OpenHands/extensions"], "It ships the skill the change calls.")
+    task = runner.build_task("PROMPT", "", "OpenHands/enterprise", SOURCE_PR, 1850, "", [sibling])
+    sha = EXTENSIONS_PR["head"]["sha"]
+    assert "- Deployed with it, because the change needs them, so test the combined behavior:" in task
+    assert (
+        f"  - {EXTENSIONS_PR['html_url']} (OpenHands/extensions#812, `{EXTENSIONS_PR['title']}`), head {sha}, "
+        f"as `EXTENSIONS_REF=OpenHands/extensions@{sha}` in every conversation sandbox (no image, no served path). "
+        "Why: It ships the skill the change calls."
+    ) in task
+
+
+def test_sibling_prompt_says_which_candidates_are_env_pins(preview_pr):
+    prompt = preview_pr.sibling_prompt(
+        "OpenHands/enterprise", {**SOURCE_PR, "body": "x"}, ["enterprise/quota.py"],
+        [
+            ("OpenHands/OpenHands", SIBLING_PR, ["frontend/src/routes/quota.tsx"]),
+            ("OpenHands/extensions", EXTENSIONS_PR, ["skills/code-review/SKILL.md"]),
+        ],
+    )
+    assert "marked as an image pin" in prompt and "env pin" in prompt
+    canvas_block = prompt.split("### OpenHands/OpenHands#19250")[1].split("### OpenHands/extensions#812")[0]
+    extensions_block = prompt.split("### OpenHands/extensions#812")[1]
+    assert "Pin kind: image pin" in canvas_block and "Pin kind: env pin" not in canvas_block
+    assert "Pin kind: env pin" in extensions_block
+
+
+def test_sibling_candidates_keep_env_pinned_repos(runner):
+    labelled = {"number": 1071, "title": "t", "body": "Needs OpenHands/extensions#812."}
+    github = _GitHubStandIn({("OpenHands/extensions", 812): _open_pr("OpenHands/extensions", 812)})
+    candidates = runner.sibling_candidates(github, "OpenHands/enterprise", labelled)
+    assert [(repo, pr["number"]) for repo, pr, _ in candidates] == [("OpenHands/extensions", 812)]
+
+
+def test_wait_for_images_skips_env_pins_and_waits_for_images(runner, preview_pr, monkeypatch):
+    waited = []
+    monkeypatch.setattr(runner, "wait_for_image", lambda image, tag, timeout, blocker=None, interval=30: waited.append(image))
+    image_pin = preview_pr.Pin("OpenHands/enterprise", SOURCE_PR, preview_pr.TARGETS["OpenHands/enterprise"])
+    env_pin = preview_pr.Pin("OpenHands/extensions", EXTENSIONS_PR, preview_pr.ENV_TARGETS["OpenHands/extensions"])
+    github = _RecordingGitHub(pull={**SOURCE_PR, "mergeable": True})
+
+    runner.wait_for_images(github, [image_pin, env_pin], 60)
+
+    assert waited == ["ghcr.io/openhands/enterprise-server"]
+
+
+def test_an_unset_extensions_ref_shows_the_sdk_default(components, preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    rows = components.env_rows({extensions.values_file: "global: {}\n"}, preview_pr.ENV_TARGETS, {})
+    [row] = rows
+    assert row.component == "Extensions skills"
+    assert row.version == "main"
+    assert row.source.startswith("chart default: the agent-server loads public skills from main")
+
+
+def test_env_overrides_read_the_value_from_the_version_file(components, preview_pr):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    version_file = 'global:\n  agentServerEnv:\n    EXTENSIONS_REF: "OpenHands/extensions@abc"\n'
+    assert components.env_override(version_file, extensions) == "OpenHands/extensions@abc"
+    assert components.env_override("global: {}\n", extensions) == ""
+    rows = components.env_rows({extensions.values_file: version_file}, preview_pr.ENV_TARGETS, {"OpenHands/extensions": "pinned: OpenHands/extensions#812"})
+    assert rows == [components.Row("Extensions skills", "OpenHands/extensions@abc", "pinned: OpenHands/extensions#812")]
+
+
+def test_the_preview_comment_lists_a_pinned_extensions_ref(runner, preview_pr, monkeypatch):
+    extensions = preview_pr.ENV_TARGETS["OpenHands/extensions"]
+    sha = EXTENSIONS_PR["head"]["sha"]
+    files = _deploy_files(preview_pr, "sha-a331715")
+    files[extensions.values_file] += f'global:\n  agentServerEnv:\n    EXTENSIONS_REF: "OpenHands/extensions@{sha}"\n'
+    github = _PreviewGitHub(EXTENSIONS_PR, files, [ROOT_VALUES, CANVAS_VALUES, AUTOMATION_VALUES])
+    seen = {}
+    monkeypatch.setattr(runner, "get_secret", lambda name: f"<{name}>")
+    monkeypatch.setattr(runner, "choose_siblings", lambda workspace, github, repo, pr: [])
+    monkeypatch.setattr(runner, "wait_for_images", lambda github, pins, timeout: None)
+    monkeypatch.setattr(runner, "wait_for_preview", lambda preview, since, path, timeout: None)
+    monkeypatch.setattr(runner, "run_and_publish_evidence", lambda workspace, github, repo, number, task, rows: seen.update(rows=rows) or {"id": 1})
+
+    runner.verify(None, github, "OpenHands/extensions", EXTENSIONS_PR)
+
+    rows = {row.component: row for row in seen["rows"]}
+    assert rows["Extensions skills"] == runner.Row("Extensions skills", f"OpenHands/extensions@{sha}", "pinned: OpenHands/extensions#812")
+
+
+def test_verify_runs_on_an_env_pinned_repo_without_waiting_for_an_image(runner, preview_pr, monkeypatch):
+    calls = []
+    files = _deploy_files(preview_pr, "sha-a331715")
+    github = _PreviewGitHub(EXTENSIONS_PR, files, [ROOT_VALUES, CANVAS_VALUES, AUTOMATION_VALUES])
+    monkeypatch.setattr(runner, "get_secret", lambda name: f"<{name}>")
+    monkeypatch.setattr(runner, "choose_siblings", lambda workspace, github, repo, pr: [])
+    monkeypatch.setattr(runner, "wait_for_images", lambda github, pins, timeout: calls.append(("wait_for_images", [p.target.kind for p in pins])))
+    monkeypatch.setattr(runner, "wait_for_preview", lambda preview, since, path, timeout: calls.append(("wait_for_preview", path)))
+    monkeypatch.setattr(runner, "run_and_publish_evidence", lambda workspace, github, repo, number, task, rows: {"id": 1})
+
+    runner.verify(None, github, "OpenHands/extensions", EXTENSIONS_PR)
+
+    assert ("wait_for_images", ["env"]) in calls
+    assert ("wait_for_preview", "/") in calls
+    assert github.closed == [2617]
+
+
 def test_task_lists_prs_deployed_with_the_change(runner, preview_pr):
     sibling = preview_pr.Pin("OpenHands/OpenHands", SIBLING_PR, preview_pr.TARGETS["OpenHands/OpenHands"], "It adds the admin page.")
     task = runner.build_task("PROMPT", "", "OpenHands/enterprise", SOURCE_PR, 1850, "", [sibling])
@@ -534,7 +742,7 @@ def test_upload_script_accepts_only_the_repos_the_runner_lists(monkeypatch):
 def test_the_runner_lists_exactly_the_repos_the_verifier_supports_for_the_upload(runner, preview_pr):
     task = runner.build_task("PROMPT", "", "OpenHands/enterprise", SOURCE_PR, 1850, "")
     listed = re.search(r"PREVIEW_EVIDENCE_REPOS=(\S+) python3 upload_screenshots.py", task).group(1)
-    assert set(listed.split(",")) == set(preview_pr.TARGETS) | {preview_pr.DEPLOY_REPO}
+    assert set(listed.split(",")) == set(preview_pr.PIN_TARGETS) | {preview_pr.DEPLOY_REPO}
 
 
 def test_only_images_are_uploaded():
@@ -1645,7 +1853,7 @@ def test_a_previews_components_are_its_pins_over_the_charts_defaults(components,
     github = _DeployRepoFiles(_deploy_files(preview_pr, "sha-a331715"), [ROOT_VALUES, CANVAS_VALUES, AUTOMATION_VALUES])
     pin = preview_pr.Pin("OpenHands/enterprise", SOURCE_PR, preview_pr.TARGETS["OpenHands/enterprise"])
 
-    rows = {row.component: row for row in components.preview_rows(github, 2617, preview_pr.TARGETS, [pin])}
+    rows = {row.component: row for row in components.preview_rows(github, 2617, preview_pr.TARGETS, preview_pr.ENV_TARGETS, [pin])}
 
     assert rows["Enterprise server"] == components.Row("Enterprise server", "sha-a331715", "pinned: OpenHands/enterprise#1071")
     assert rows["Agent Canvas (OpenHands)"].version == "1.47.0"
@@ -1661,7 +1869,7 @@ def test_apps_that_lock_different_chart_versions_are_both_listed_and_read(compon
     files = _deploy_files(preview_pr, "sha-a331715", {automation_dir: "0.124.0"})
     github = _DeployRepoFiles(files, [AUTOMATION_VALUES])
 
-    rows = {row.component: row for row in components.preview_rows(github, 2617, preview_pr.TARGETS, [])}
+    rows = {row.component: row for row in components.preview_rows(github, 2617, preview_pr.TARGETS, preview_pr.ENV_TARGETS, [])}
 
     assert rows["OpenHands chart"].version == "0.123.0, 0.124.0"
     assert [ref for _, ref in github.chart_reads] == ["openhands/0.123.0", "openhands/0.124.0"]
@@ -1856,6 +2064,7 @@ def test_the_preview_comment_lists_the_pins_and_the_charts_defaults(runner, prev
     rows = {row.component: row for row in seen["rows"]}
     assert rows["Enterprise server"] == runner.Row("Enterprise server", tag, "pinned: OpenHands/enterprise#1071")
     assert rows["Agent server (Software Agent SDK)"].version == "1.65.0-python"
+    assert rows["Extensions skills"].version == "main"
     assert rows["OpenHands chart"].version == "0.123.0"
     assert rows["Running app (reported)"].version == "app 1.0.0, SDK 1.0.0"
     assert github.closed == [2617]

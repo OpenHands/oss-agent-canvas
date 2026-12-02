@@ -54,27 +54,43 @@ preview. Only users with write access or above (write, maintain, admin) on the
 source repo can start a run: for anyone else the runner removes the label, says
 so on the PR, and stops before building anything.
 
-| Source repo | Image pinned | Values key | Served at |
+| Source repo | Image pinned / env set | Values key | Served at |
 |---|---|---|---|
 | `OpenHands/enterprise` | `ghcr.io/openhands/enterprise-server:sha-<full head sha>` | `openhands.image` | `/` |
 | `OpenHands/OpenHands` | `ghcr.io/openhands/agent-canvas:sha-<7-char head sha>` | `openhands.agent-canvas.image` | `/canvas/` |
 | `OpenHands/automation` | `ghcr.io/openhands/automation:sha-<full head sha>` | `openhands.automation.image` | `/api/automation` |
 | `OpenHands/software-agent-sdk` | `ghcr.io/openhands/agent-server:<full head sha>-python` | `openhands.runtime.image` | conversation sandboxes |
+| `OpenHands/extensions` | `EXTENSIONS_REF=OpenHands/extensions@<full head sha>` (env var, no image) | `global.agentServerEnv` | conversation sandboxes |
+
+Most source repos are **image-pinned**: a per-PR image is published by the repo's CI,
+the runner pins it in the deploy-repo values file, and the preview serves it.
+`OpenHands/extensions` is **env-pinned** instead: its head reaches the preview as the
+`EXTENSIONS_REF` environment variable, not an image. The OpenHands-Cloud chart serialises
+`global.agentServerEnv` into the agent-server's `OH_AGENT_SERVER_ENV`, and the SDK reads
+`os.environ.get("EXTENSIONS_REF", "main")` to decide which ref it loads public skills from.
+An env pin ships no image, so it has **no build and no `build_workflow` to wait for**; the
+runner sets the value from the PR head and the preview loads it in every conversation sandbox.
+`deployment.TARGETS` entries with an `env` key are env pins; the rest are image pins.
 
 Each run:
 
 1. Works out which related PRs must be deployed with it. Candidates are open,
-   non-fork PRs in the other supported repos that the PR's description links
-   to or that mention it; when there are any, one LLM call picks the ones the
-   change cannot be tested without (at most one per repo) and says why.
-   Waits up to 8 minutes, shared across them, for every pinned image, but stops
-   early with the reason when one never will be: the PR comes from a fork (fork
-   PRs can't push to GHCR), the repo's build workflow for that head failed or
-   is waiting for approval, or no build has started after 2 minutes (GitHub
-   skips `pull_request` workflows while a PR has merge conflicts).
+   non-fork PRs in the other supported repos (image-pinned **and** env-pinned,
+   so an `OpenHands/extensions` PR is a valid candidate) that the PR's
+   description links to or that mention it; when there are any, one LLM call
+   picks the ones the change cannot be tested without (at most one per repo) and
+   says why. The prompt marks each candidate as an image pin or an env pin so
+   the model weighs both the same way.
+   Waits up to 8 minutes, shared across them, for every pinned **image**, but
+   stops early with the reason when one never will be: the PR comes from a fork
+   (fork PRs can't push to GHCR), the repo's build workflow for that head failed
+   or is waiting for approval, or no build has started after 2 minutes (GitHub
+   skips `pull_request` workflows while a PR has merge conflicts). Env pins set
+   an env var from the PR head, not an image, so there is no build to wait for
+   and they are skipped in this step.
 2. Closes any open deploy-repo PR left by an earlier run for the same source
-   PR, points the branch `verify-<repo>-<N>` at `main`, pins every image in
-   its app's staging `version.yaml`, and opens a new
+   PR, points the branch `verify-<repo>-<N>` at `main`, pins every image and
+   sets every env var in its app's staging `version.yaml`, and opens a new
    `feature` PR, so every run gets a fresh preview.
 3. Waits up to 12 minutes until the preview's server started after the pin,
    its Keycloak serves the preview realm, and the changed app answers.
@@ -162,7 +178,7 @@ The installer uploads `automation_main.py`, `preview_pr.py`, `vm_fleet.py`,
 dispatcher runs) as a
 custom-automation tarball with a 1800s timeout, the service maximum. The
 trigger is `pull_request.labeled`, filtered to `verify-this` on the repos in
-`deployment.TARGETS`. On each run the runner clones this repo at `--ref` and
+`deployment.PIN_TARGETS` (image- and env-pinned). On each run the runner clones this repo at `--ref` and
 reads the prompt from there, so prompt and script changes on that ref apply
 without reinstalling. It builds its own agent because the service's prompt and
 plugin presets disable the browser tool. The plugin-spec endpoint cannot fetch
@@ -170,10 +186,14 @@ this private repo on Cloud/OHE, so the plugin ships no `automation` manifest.
 
 Every name of a repo, host or fleet instance lives in `scripts/deployment.py`;
 the other scripts hold none (a test enforces it). To support another source
-repo, add an entry to `deployment.TARGETS` with the image its CI publishes per
-PR head, its tag format, the values key that pins it, and where the preview
-serves it. Then re-run the installer with `--update`. The repo also needs a `verify-this` label, and the OpenHands
-GitHub App must receive its events.
+repo, add an entry to `deployment.TARGETS`. For an image-pinned repo give the
+image its CI publishes per PR head, its tag format, the values key that pins it,
+and where the preview serves it. For an env-pinned repo (one whose head reaches
+the preview as an environment variable, like `OpenHands/extensions`) give the
+`env` var name, its `values_file`/`values_key` env map, a `value_format` (e.g.
+`{repo}@{sha}`) and the `unset_value` the chart defaults to; it needs no image
+or build. Then re-run the installer with `--update`. The repo also needs a
+`verify-this` label, and the OpenHands GitHub App must receive its events.
 
 `scripts/preview_verification.py` also runs on its own as the deterministic
 smoke check. It reads `PREVIEW_TARGET`, `PREVIEW_APP_URL`, `PREVIEW_AUTH_URL`,
