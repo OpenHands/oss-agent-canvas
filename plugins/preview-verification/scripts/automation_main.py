@@ -57,9 +57,12 @@ PROMPT_PATH = Path("plugins/preview-verification/scripts/verification_prompt.md"
 PLUGIN_MANIFEST = Path("plugins/preview-verification/.plugin/plugin.json")
 CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 AI_NOTE = "\n\n_This comment was posted by an AI agent (OpenHands) on behalf of the user._"
-# Runs are capped at 30 minutes; these leave the agent about 10.
-IMAGE_WAIT_SECONDS = 8 * 60
-DEPLOY_WAIT_SECONDS = 12 * 60
+# Runs are capped at 30 minutes; these leave the agent about 10. Waits that hit their cap are
+# dead ends anyway — the image never ships or the preview never restarts — so shortening them
+# turns a timeout-killed run (no components table, no verification-plugin row) into a fast,
+# well-commented failure.
+IMAGE_WAIT_SECONDS = 4 * 60
+DEPLOY_WAIT_SECONDS = 6 * 60
 # The VM path adds a release and a reinstall to the same 30 minute run; each stage gets what is left after the
 # agent's share.
 RUN_SECONDS = 29 * 60
