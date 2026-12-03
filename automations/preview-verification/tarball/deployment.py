@@ -33,14 +33,14 @@ TARGETS = {
     "OpenHands/enterprise": {
         "image": "ghcr.io/openhands/enterprise-server",
         "build_workflow": "ghcr-build.yml",
-        "values_file": "example/app/version.yaml",
+        "values_file": "app/openhands/environments/staging/version.yaml",
         "values_key": "openhands.image",
         "tag_format": "sha-{sha}",
     },
     "OpenHands/OpenHands": {
         "image": "ghcr.io/openhands/agent-canvas",
         "build_workflow": "docker.yml",
-        "values_file": "example/app/version.yaml",
+        "values_file": "app/openhands/environments/staging/version.yaml",
         "values_key": "openhands.agent-canvas.image",
         "tag_format": "sha-{sha:.7}",
         "served_at": "/canvas/",
@@ -48,7 +48,7 @@ TARGETS = {
     "OpenHands/automation": {
         "image": "ghcr.io/openhands/automation",
         "build_workflow": "ghcr-build.yml",
-        "values_file": "example/automation/version.yaml",
+        "values_file": "app/automation/environments/staging/version.yaml",
         "values_key": "openhands.automation.image",
         "tag_format": "sha-{sha}",
         "served_at": "/api/automation",
@@ -57,8 +57,8 @@ TARGETS = {
     "OpenHands/software-agent-sdk": {
         "image": "ghcr.io/openhands/agent-server",
         "build_workflow": "server.yml",
-        "values_file": "example/app/version.yaml",
-        "values_key": "openhands.runtime.image",
+        "values_file": "app/openhands/environments/staging/version.yaml",
+        "values_key": "global.agentServerImage",
         "tag_format": "{sha}-python",
         "agent_note": (
             "This image is the agent-server inside every conversation sandbox the preview starts, "
@@ -68,7 +68,7 @@ TARGETS = {
     "OpenHands/extensions": {
         "env": "EXTENSIONS_REF",
         "label": "Extensions skills",
-        "values_file": "example/app/version.yaml",
+        "values_file": "app/openhands/environments/staging/version.yaml",
         "values_key": "global.agentServerEnv",
         "value_format": "{repo}@{sha}",
         "unset_value": "main",
@@ -84,14 +84,15 @@ TARGETS = {
 VM_REPOS = ("OpenHands/enterprise",)
 
 # Feature preview hosts, formatted with the DEPLOY_REPO PR number `pr`.
-PREVIEW_APP_URL = "https://pr-{pr}.preview.example.test"
-PREVIEW_AUTH_URL = "https://pr-{pr}.auth.preview.example.test"
+PREVIEW_APP_URL = "https://pr-{pr}.staging.all-hands.dev"
+PREVIEW_AUTH_URL = "https://pr-{pr}.auth.staging.all-hands.dev"
 
-KEYCLOAK_REALM = "example-realm"
-KEYCLOAK_CLIENT_ID = "example-client"
+KEYCLOAK_REALM = "allhands"
+KEYCLOAK_CLIENT_ID = "allhands"
 
 # The preview seed job creates this organization for the seeded test login, with an id derived from this name.
-TEST_ORG_SEED = "example-preview-test-organization"
+# preview_seed.py (saas-deploy) creates the org with this exact uuid5 seed and shares the id with preview_verification.py.
+TEST_ORG_SEED = "openhands-feature-preview-test-organization"
 TEST_ORG_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, TEST_ORG_SEED))
 
 # Fleet VM, driven by a workflow in INFRA. Hosts are formatted with the instance name `instance`.
