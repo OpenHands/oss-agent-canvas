@@ -6,6 +6,22 @@ model: null
 name: 'Issue Triage (multi-repo): extensions, OpenHands, software-agent-sdk, automation,
   enterprise'
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    github_token_secret: GITHUB_TOKEN_ISSUE_TRIAGE
+    repos:
+    - OpenHands/extensions
+    - OpenHands/OpenHands
+    - OpenHands/software-agent-sdk
+    - OpenHands/automation
+    - OpenHands/enterprise
+    - OpenHands/saas-deploy
+    - OpenHands/evaluation
+  plugin:
+    ref: main
+    repo_path: plugins/issue-triage
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

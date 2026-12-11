@@ -5,6 +5,71 @@ keep_alive: null
 model: null
 name: 'Fix Failing Version Bump (bump-pins and releases): automation, OpenHands'
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    auto_merge_dependabot: false
+    handle_dependabot: false
+    hold_label: 'release: hold'
+    maintainers:
+    - neubig
+    - VascoSch92
+    - simonrosenberg
+    - juanmichelini
+    - malhotra5
+    - enyst
+    max_merges_per_run: 3
+    minimal_fix_max_changed_lines: 100
+    minimal_fix_max_files: 10
+    pin_bump_author: openhands-release-bot[bot]
+    pin_bump_branch: bump-pins
+    pin_bump_checks:
+      OpenHands/OpenHands:
+      - Check SDK version consistency
+    pin_bump_dry_run: false
+    pin_bump_files:
+      OpenHands/OpenHands:
+      - config/defaults.json
+      - package.json
+      - package-lock.json
+      - .agents/skills/local-stack-runtime/references/guide.md
+      - scripts/dev-safe.mjs
+      - scripts/check-sdk-version-sync.mjs
+      - __tests__/scripts/dev-safe.test.ts
+      OpenHands/automation:
+      - pyproject.toml
+      - uv.lock
+    release_branches:
+      OpenHands/OpenHands: release-please--branches--main--components--agent-canvas
+      OpenHands/automation: release-please--branches--main
+    release_checks:
+      OpenHands/OpenHands:
+      - Check SDK version consistency
+      - mock-llm-e2e
+      - windows-install-e2e
+    release_dry_run: true
+    release_files:
+      OpenHands/OpenHands:
+      - .release-please-manifest.json
+      - README.md
+      - README.windows.md
+      - config/defaults.json
+      - helm/agent-canvas/Chart.yaml
+      - package.json
+      - package-lock.json
+      OpenHands/automation:
+      - .release-please-manifest.json
+      - openhands/automation/__init__.py
+      - openhands/automation/app.py
+      - pyproject.toml
+      - uv.lock
+    repos:
+    - OpenHands/automation
+    - OpenHands/OpenHands
+  plugin:
+    ref: main
+    repo_path: plugins/fix-failing-version-bump
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

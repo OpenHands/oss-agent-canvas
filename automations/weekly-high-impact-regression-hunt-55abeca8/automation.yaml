@@ -5,6 +5,16 @@ keep_alive: null
 model: null
 name: Weekly High-Impact Regression Hunt
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    repos:
+    - ref: main
+      url: https://github.com/OpenHands/software-agent-sdk
+  plugin:
+    ref: main
+    repo_path: plugins/weekly-regression-hunt
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

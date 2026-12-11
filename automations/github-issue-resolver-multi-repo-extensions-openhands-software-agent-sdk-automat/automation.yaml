@@ -6,6 +6,13 @@ model: null
 name: 'GitHub Issue Resolver (multi-repo): extensions, OpenHands, software-agent-sdk,
   automation, enterprise'
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config: {}
+  plugin:
+    ref: main
+    repo_path: plugins/github-issue-resolver
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

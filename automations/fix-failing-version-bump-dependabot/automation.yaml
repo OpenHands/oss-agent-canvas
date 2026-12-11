@@ -5,6 +5,30 @@ keep_alive: null
 model: null
 name: Fix Failing Version Bump (dependabot)
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    auto_merge_dependabot: true
+    maintainers:
+    - neubig
+    - VascoSch92
+    - simonrosenberg
+    - juanmichelini
+    - malhotra5
+    - enyst
+    max_merges_per_run: 3
+    minimal_fix_max_changed_lines: 100
+    minimal_fix_max_files: 10
+    repos:
+    - OpenHands/extensions
+    - OpenHands/OpenHands
+    - OpenHands/software-agent-sdk
+    - OpenHands/automation
+    - OpenHands/enterprise
+  plugin:
+    ref: main
+    repo_path: plugins/fix-failing-version-bump
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

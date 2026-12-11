@@ -5,6 +5,33 @@ keep_alive: null
 model: null
 name: 'GitHub PR Reviewer (reviewer-request events): OpenHands OSS'
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    github_token_secret: GITHUB_TOKEN_REVIEW
+    maintainers:
+    - neubig
+    - VascoSch92
+    - simonrosenberg
+    - juanmichelini
+    - malhotra5
+    - enyst
+    max_new_per_run: 2
+    repos:
+    - OpenHands/OpenHands
+    - OpenHands/software-agent-sdk
+    - OpenHands/automation
+    - OpenHands/extensions
+    review_tone: concise
+    source_branch: main
+    source_commit: f41c2faa9e6336a3eabac3d3147ec7356c3b0578
+    source_repository: OpenHands/extensions
+    trigger_label: openhands-review-canary
+    trigger_reviewer: all-hands-bot
+  plugin:
+    ref: main
+    repo_path: plugins/github-pr-reviewer-events
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

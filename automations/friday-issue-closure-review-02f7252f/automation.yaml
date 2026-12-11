@@ -5,6 +5,13 @@ keep_alive: null
 model: null
 name: Friday issue closure review
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config: {}
+  plugin:
+    ref: main
+    repo_path: plugins/friday-issue-closure-review
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

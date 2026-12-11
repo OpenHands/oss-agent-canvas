@@ -5,6 +5,15 @@ keep_alive: null
 model: null
 name: '[Docs] Release -> Docs Issue -> Docs PR (event-driven)'
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    repos:
+    - url: https://github.com/OpenHands/docs
+  plugin:
+    ref: main
+    repo_path: plugins/docs-release-to-pr
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

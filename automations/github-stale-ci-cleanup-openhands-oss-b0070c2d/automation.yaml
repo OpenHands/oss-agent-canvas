@@ -5,6 +5,19 @@ keep_alive: null
 model: null
 name: 'GitHub stale CI cleanup: OpenHands OSS'
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    github_token_secret: GITHUB_TOKEN_REVIEW
+    repos:
+    - OpenHands/extensions
+    - OpenHands/OpenHands
+    - OpenHands/software-agent-sdk
+    - OpenHands/automation
+  plugin:
+    ref: main
+    repo_path: plugins/github-stale-ci-cleanup
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

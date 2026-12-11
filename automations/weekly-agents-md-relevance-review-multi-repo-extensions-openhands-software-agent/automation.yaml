@@ -6,6 +6,24 @@ model: null
 name: 'Weekly AGENTS.md relevance review (multi-repo): extensions, OpenHands, software-agent-sdk,
   automation, enterprise'
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    repos:
+    - ref: main
+      url: https://github.com/OpenHands/extensions
+    - ref: main
+      url: https://github.com/OpenHands/OpenHands
+    - ref: main
+      url: https://github.com/OpenHands/software-agent-sdk
+    - ref: main
+      url: https://github.com/OpenHands/automation
+    - ref: main
+      url: https://github.com/OpenHands/enterprise
+  plugin:
+    ref: main
+    repo_path: plugins/weekly-agents-md-review
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null

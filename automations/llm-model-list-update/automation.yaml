@@ -5,6 +5,16 @@ keep_alive: null
 model: null
 name: LLM Model List Update
 observability_associations: null
+outcome_parsers: null
+plugin_spec:
+  config:
+    repos:
+    - ref: main
+      url: https://github.com/OpenHands/software-agent-sdk
+  plugin:
+    ref: main
+    repo_path: plugins/llm-model-list-update
+    source: github:OpenHands/oss-agent-canvas
 preset_metadata:
   preset_type: plugin_spec
 prompt: null
