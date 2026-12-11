@@ -1,26 +1,22 @@
 # Comment template
 
 The posted comment follows this skeleton. Sections are fixed so readers can
-scan across assessments; drop "What changed" for shallow PRs, never drop
-Verdict, matrix, Validation, or Rollout. Keep every claim either
-executed-validated, statically grounded in a `path:line` you read, or marked
-*not verified*.
+scan across assessments; never drop Verdict, matrix, Validation, or Rollout.
+Keep every claim either live/executed-validated, statically grounded in a
+`path:line` you read, or marked *not verified*.
 
 ```markdown
-## Impact assessment: <audience — OHE / SaaS / full fleet>
+## Impact assessment: Canvas
 
 > [!WARNING]
-> <only when something is destructive or irreversible on upgrade or revert:
-> what happens, which installs it hits, what to do first>
+> <only when a context needs a documented step or a named follow-up before it
+> works: what's needed, which context it hits, what to do first>
 
-**Verdict:** <1–4 plain sentences: what changes, for whom, the deciding
-variable, additive / behavior-changing / posture, opt-out or not.>
+**Verdict:** <1–4 plain sentences: does the change hold up in every context,
+who changes, who doesn't, is there an opt-out. For a bug fix, lead with what
+it fixes.>
 
-### What changed
-
-<only for deep assessments — numbered, with `path:line`; else omit>
-
-| Result | <deployment / environment> | <deciding-variable column(s)> | Behavior (before → after) |
+| Result | Where Canvas runs | <key input> | Behavior (before → after) |
 |---|---|---|---|
 | 🟢 fixed | ... | ... | ... |
 | 🟢 unchanged | ... | ... | ... |
@@ -28,21 +24,21 @@ variable, additive / behavior-changing / posture, opt-out or not.>
 | 🟡 needs follow-up | ... | ... | ... |
 | 🔴 broken | ... | ... | ... |
 
-<sub>Validation: <what was validated and how — executed probes / chart render
-at both revisions / live env / unit tests, including the base-branch failure
-for fixes. Then: what is NOT verified and why (no access, not deployed).></sub>
+<sub>Validation: <what was validated and how — live browser session / executed
+test / static read. Then: what is NOT verified and why (no live access, not
+released yet).></sub>
 
-**Customer installs:**          <!-- OHE audience; for SaaS use "SaaS behavior:" -->
-- <only matrix-grounded observations; name chart values / config options by key>
-- <if a knob exists, name it; if none, say there is no opt-out>
+**Canvas users:**
+- <one-line bullet, mechanism first, without repeating the matrix>
+- <if an opt-out exists, name it; if none, say there is no opt-out>
 
-**Rollout:** <merge state → image/chart/release → which pins per surface;
-ordering gates; revert path and symmetry; migration presence.>
+**Rollout:** <which `agent-canvas` release first carries the change; whether a
+self-hosted VM install needs its own upgrade to reach it (merging a pin-bump
+PR is not a customer upgrading).>
 
 <details><summary>Changed symbols and call sites</summary>
 
 - `<symbol>` (`path:line`): callers/consumers and the load-bearing note.
-- <unchanged-but-load-bearing code belongs here too>
 
 </details>
 
@@ -50,52 +46,56 @@ ordering gates; revert path and symmetry; migration presence.>
 This analysis was produced by an AI agent (OpenHands) on behalf of @<user>.
 ```
 
-## Worked mini-example
+## Worked example
 
-Condensed from a real assessment (bundled-MinIO fix) to show calibration:
+From the real, merged [OpenHands/OpenHands#17866](https://github.com/OpenHands/OpenHands/pull/17866)
+(block hidden Canvas settings pages when locked to a cloud host):
 
 ```markdown
-## Impact assessment: OHE / self-hosted
+## Impact assessment: Canvas
 
-> [!WARNING]
-> The first upgrade restarts the bundled MinIO pod on each install that runs
-> it. If `minio.persistence.enabled` is `false`, the restart deletes the stored
-> objects. Back up these objects before you upgrade.
+**Verdict:** Fixes a settings-parity bug: locked Canvas pages for LLM, Agent,
+Condenser, and Secrets were only unlisted from the nav, not blocked, so direct
+navigation still rendered them. They now hard-redirect to `/settings/app`.
+Standalone and Electron canvases are unchanged; they key off the deployment
+signal, not the backend kind.
 
-**Verdict:** This PR fixes MinIO root access on hosts with 202 or more cores.
-It works with the Replicated and chart defaults. Each install with bundled
-MinIO restarts MinIO one time. You can override the new values with
-`minio.environment.GOMAXPROCS` and `minio.environment.MINIO_API_TRANSITION_WORKERS`.
-No setting prevents the restart.
-
-| Result | Deployment | MinIO CPU limit / storage | Behavior (before → after) |
+| Result | Where Canvas runs | Key input | Behavior (before → after) |
 |---|---|---|---|
-| 🟡 changed | Helm, bundled MinIO, chart defaults | `100m` / `emptyDir` | Go uses node cores → 1 CPU; restart **deletes objects** |
-| 🟢 fixed | Replicated / EC, host ≥ 202 cores | `2` / PVC | root access fails → root access works |
-| 🟢 unchanged | Helm with external S3 | MinIO off | no MinIO; no change |
+| 🟢 fixed | Locked to a SaaS host | direct nav to `/settings/llm`, `/settings/agents`, etc. | page rendered → redirected to `/settings/app`; linked buttons into those pages also hidden |
+| 🟢 fixed | Locked to a self-hosted / OHE VM host | same, once the install runs the `agent-canvas` release this PR ships in | page rendered → redirected to `/settings/app` |
+| 🟢 unchanged | Standalone / Electron (no lock) | n/a | full settings nav, every page reachable, as before |
+| 🟡 changed | Self-hosted / OHE VM host only | `/settings/meta-llm` (Model Router, added in #16147) | already unreachable when locked → still unreachable; OHE has no equivalent page yet, unrelated to this PR |
 
-<sub>Validation: The OHE values come from the chart and Replicated defaults.
-With MinIO on, `helm template` shows only the two new env vars. A local run of
-the bundled image gave these results. Customer core counts and CPU limits are
-not verified.</sub>
+<sub>Validation: diff and call sites are static at `7e3cd75`. The PR's own
+manual test mirrors the SaaS/OHE deployment
+(`static-server.mjs --lock-to-cloud`) and the unlocked regression case. No
+live session against a deployed SaaS or VM install.</sub>
 
-**Customer installs:**
-- The new env vars change the MinIO pod template. Thus the first upgrade
-  replaces the pod. S3 is not available during the restart.
-- An install with no MinIO CPU limit still uses all node cores. On a host with
-  202 or more cores, set a CPU limit or set `MINIO_API_TRANSITION_WORKERS`.
+**Canvas users:**
+- Anyone with a locked Canvas (SaaS or self-hosted) can no longer reach the
+  five pages the host's own settings shell is meant to own by typing the URL
+  directly.
+- Configuring the LLM on a locked install still works, just from the host's
+  own settings (the sidebar gear on OHE, "All Cloud Settings" on SaaS), not
+  from Canvas.
 
-**Rollout:** The next `openhands` chart release contains the change.
-Replicated installs get it from the next KOTS release that uses that chart.
-A revert removes the env vars and restarts MinIO again; the `emptyDir` data
-loss also applies to the revert.
+**Rollout:** Ships in the `agent-canvas` release built from this PR (image
+`ghcr.io/openhands/agent-canvas:sha-7e3cd75` for this PR). SaaS gets it on its
+next deploy of that release; a self-hosted VM install gets it only after its
+own `agent-canvas` image pin is bumped to that release and the install is
+upgraded — the bump PR merging in `enterprise` is not the same as a customer's
+VM upgrading.
 
 <details><summary>Changed symbols and call sites</summary>
 
-- `minio.environment.GOMAXPROCS` … (`charts/openhands/values.yaml:921-934`):
-  rendered only by the minio subchart Deployment/StatefulSet env loop.
-- `templates/NOTES.txt:17-32`: prints the upgrade warning only when
-  `minio.enabled`, `persistence.enabled=false`, and no live `GOMAXPROCS`.
+- `SettingsScreen` (`src/routes/settings.tsx`): redirects every settings page
+  except `/settings` and `/settings/app` to `/settings/app` when
+  `getLockedCloudHost() !== null`.
+- `useSettingsNavItems` (`src/hooks/use-settings-nav-items.ts`): lists only
+  Application in locked mode; `LOCKED_CLOUD_SETTINGS_NAV_PATHS` removed.
+- In-app links into the blocked pages (LLM-not-configured banner, chat LLM/
+  agent/ACP profile menus, onboarding checklist items): hidden in locked mode.
 
 </details>
 
@@ -106,22 +106,22 @@ This analysis was produced by an AI agent (OpenHands) on behalf of @<user>.
 ## Calibration notes
 
 - **Result emojis are earned, not assigned.** 🟢 fixed requires a demonstrated
-  before-failure and after-success (executed or live). 🟡 changed means the
-  behavior differs with no functional break; 🔴 broken means a regression; 🟡
-  needs follow-up means the change ships broken unless another PR/rollout step
-  lands first — name that dependency in the row.
-- **Posture changes** (security stance, no functional break) still get rows,
-  marked `changed (posture)`, and the verdict names the posture plainly.
-- **The Validation line is the honesty budget.** Separate *standalone-validated
-  against real extracted code* from *live* from *chart defaults* from *not
-  verified*. An unverified population ("how many org rows hold this shape") is
-  never estimated — it decides whether a risk is a footnote or a blocker, so
-  say a prod read-replica check would settle it, and stop there.
+  before-failure and after-success (executed, live, or the PR's own
+  reproduction evidence). 🟡 changed means the behavior differs with no
+  functional break; 🔴 broken means a regression; 🟡 needs follow-up means a
+  context ships broken unless another PR/rollout step lands first — name that
+  dependency in the row.
+- **A parity gap is not a regression.** A page one context can reach that
+  another cannot, that predates this PR and that this PR did not create, is
+  🟡 changed ("still unreachable, as before") or 🟢 unchanged — never 🔴
+  broken. Say so explicitly, as in the worked example's Model Router row.
+- **The Validation line is the honesty budget.** Separate *live* from
+  *executed/statically grounded* from *not verified*. Don't guess a rollout
+  date or a release name you haven't checked.
 - **Reply, don't repost.** Corrections go as a reply to your own assessment
-  comment; note what changed ("the matrix originally listed surfaces twice
-  … retracted: load-time canonicalization is in-memory only") so the thread
-  shows the correction, not a silent rewrite.
-- **The comment may be public.** No credentials, tokens, cookies, or private
-  hostnames. Internal URLs that appear in public chart values may be cited;
-  values-file contents you could not read are cited as *not verified*, never
-  guessed.
+  comment; note what changed so the thread shows the correction, not a silent
+  rewrite.
+- **The comment may be public.** `OpenHands/OpenHands` and
+  `OpenHands/enterprise` are both public repos. No credentials, tokens,
+  cookies, or private hostnames. Don't quote `saas-deploy` or chart-repo
+  values beyond what the PR itself exposes.

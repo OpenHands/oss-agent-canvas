@@ -3,8 +3,9 @@
 The skill is prompt-only, so the tests guard the structure: every referenced
 file exists, the names agree across manifest, skill, and command, the symlink
 pair matches the other plugins, and the skill text keeps its fixed sections
-(Verdict, matrix legend, Validation, Rollout, disclosure footer) plus the
-read-only constraint.
+(Verdict, matrix legend, Validation, Rollout, disclosure footer), the
+Canvas-UI/self-hosted-VM scope (not a generic deployment-surface skill), the
+two-pins distinction, and the read-only constraint.
 """
 
 import json
@@ -25,7 +26,7 @@ class PluginStructureTests(unittest.TestCase):
             "README.md",
             "commands/impact-analysis.md",
             "skills/canvas-impact-analysis/SKILL.md",
-            "skills/canvas-impact-analysis/references/deployment-surfaces.md",
+            "skills/canvas-impact-analysis/references/canvas-contexts.md",
             "skills/canvas-impact-analysis/references/comment-template.md",
             "tests/test_canvas_impact_analysis.py",
         ]
@@ -65,7 +66,7 @@ class PluginStructureTests(unittest.TestCase):
         for target in re.findall(r"\]\((references/[^)#]+)", skill_md):
             self.assertTrue((skill_dir / target).is_file(), f"dangling reference {target}")
 
-    def test_readme_mentions_both_source_skills(self):
+    def test_readme_mentions_both_sibling_skills(self):
         readme = (PLUGIN_DIR / "README.md").read_text()
         self.assertIn("ohe-impact-analysis", readme)
         self.assertIn("saas-impact-analysis", readme)
@@ -81,7 +82,7 @@ class SkillContractTests(unittest.TestCase):
             "Verdict",
             "Validation",
             "Rollout",
-            "Customer installs:",
+            "Canvas users:",
             "Changed symbols and call sites",
             "before → after",
             "not verified",
@@ -102,16 +103,28 @@ class SkillContractTests(unittest.TestCase):
         for needle in ("Read-only", "Never approve", "never"):
             self.assertIn(needle, self.skill_md)
 
-    def test_audience_selector_present(self):
-        self.assertIn("OHE", self.skill_md)
-        self.assertIn("SaaS", self.skill_md)
-        self.assertIn("full fleet", self.skill_md)
+    def test_canvas_contexts_present(self):
+        # The matrix rows are Canvas run-contexts, not generic deployment
+        # surfaces or an audience selector.
+        for needle in ("standalone", "locked", "self-hosted", "SaaS"):
+            self.assertIn(needle, self.skill_md)
+
+    def test_two_pins_distinction_present(self):
+        self.assertIn("AGENT_CANVAS_REF", self.skill_md)
+        self.assertIn("agent-canvas", self.skill_md)
+
+    def test_scope_excludes_generic_deployment_surface(self):
+        # The skill must defer deployment-surface-only PRs to the sibling
+        # skills rather than re-deriving their method.
+        self.assertIn("ohe-impact-analysis", self.skill_md)
+        self.assertIn("saas-impact-analysis", self.skill_md)
+        self.assertIn("distribution-only", self.skill_md)
 
     def test_execution_evidence_rule_present(self):
         self.assertIn("No conclusion without execution", self.skill_md)
 
-    def test_deciding_variable_rule_present(self):
-        self.assertIn("deciding variable", self.skill_md)
+    def test_parity_gap_vs_regression_rule_present(self):
+        self.assertIn("parity gap", self.skill_md)
 
     def test_no_private_credentials_in_skill(self):
         # The comment may be posted on public repos; the skill itself must not
@@ -121,19 +134,45 @@ class SkillContractTests(unittest.TestCase):
             self.assertIsNone(re.search(pattern, text), f"secret-like pattern {pattern!r} found")
 
 
+class CanvasContextsReferenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (
+            PLUGIN_DIR / "skills" / SKILL_NAME / "references" / "canvas-contexts.md"
+        ).read_text()
+
+    def test_distinguishes_the_two_pins(self):
+        self.assertIn("AGENT_CANVAS_REF", self.text)
+        self.assertIn("AGENT_CANVAS_IMAGE", self.text)
+        self.assertIn("build-agent-canvas.sh", self.text)
+        self.assertIn("docker-compose.yml", self.text)
+
+    def test_names_the_lock_mechanism(self):
+        self.assertIn("getLockedCloudHost", self.text)
+
+    def test_cites_the_grounding_pr(self):
+        self.assertIn("17866", self.text)
+
+
 class CommentTemplateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.template = (
+            PLUGIN_DIR / "skills" / SKILL_NAME / "references" / "comment-template.md"
+        ).read_text()
+
     def test_template_includes_ai_footer(self):
-        template = (PLUGIN_DIR / "skills" / SKILL_NAME / "references" / "comment-template.md").read_text()
-        self.assertIn("## Impact assessment:", template)
-        self.assertIn("This analysis was produced by an AI agent (OpenHands)", template)
+        self.assertIn("## Impact assessment: Canvas", self.template)
+        self.assertIn("This analysis was produced by an AI agent (OpenHands)", self.template)
 
     def test_template_has_validation_sub_line(self):
-        template = (PLUGIN_DIR / "skills" / SKILL_NAME / "references" / "comment-template.md").read_text()
-        self.assertIn("<sub>Validation:", template)
+        self.assertIn("<sub>Validation:", self.template)
 
-    def test_template_warning_block_present(self):
-        template = (PLUGIN_DIR / "skills" / SKILL_NAME / "references" / "comment-template.md").read_text()
-        self.assertIn("> [!WARNING]", template)
+    def test_template_uses_canvas_context_column(self):
+        self.assertIn("Where Canvas runs", self.template)
+
+    def test_worked_example_is_a_real_pr(self):
+        self.assertIn("OpenHands/OpenHands#17866", self.template)
 
 
 class PreviewVerificationCrossReferenceTests(unittest.TestCase):

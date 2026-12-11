@@ -1,7 +1,7 @@
 {
   "name": "canvas-impact-analysis",
   "version": "1.0.0",
-  "description": "Produce a deployment impact assessment for a pull request: trace the behavior change, split the deployment surfaces by the variable that decides breakage, validate claims against the real code and chart defaults, and post a verdict-first matrix comment with rollout and revert paths. Use when asked to \"run an impact analysis\", \"assess the blast radius\", \"what does this PR change for OHE/SaaS\", or \"impact assessment for this PR\". Read-only: analysis and one PR comment, never approvals or merges.",
+  "description": "Produce a Canvas impact assessment for a pull request touching Agent Canvas: trace what the change does to the Canvas UI, grade it across standalone, SaaS-locked, and self-hosted/OHE VM-locked Canvas, validate claims against the real code and the released agent-canvas image, and post a verdict-first matrix comment with a rollout note. Use when asked to \"run an impact analysis\" on a Canvas PR, \"does this affect the Canvas UI\", or \"does this work the same on a self-hosted / OHE VM install\". Read-only: analysis and one PR comment, never approvals or merges. For deployment-surface impact with no Canvas-visible change, use the private ohe-impact-analysis / saas-impact-analysis skills instead.",
   "author": {
     "name": "OpenHands",
     "email": "contact@all-hands.dev"
