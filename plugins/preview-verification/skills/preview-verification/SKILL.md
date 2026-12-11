@@ -226,4 +226,6 @@ command it gives the agent.
 ## Related Skills
 
 - `validation-comment` — writing up the result as a PR validation comment.
-- `ohe-impact-analysis` — impact context for the PR under test.
+- `canvas-impact-analysis` — deployment impact assessment (OHE / SaaS / full
+  fleet) for the PR under test; unifies the private `ohe-impact-analysis` and
+  `saas-impact-analysis` skills.

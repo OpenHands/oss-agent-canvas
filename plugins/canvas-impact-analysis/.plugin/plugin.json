@@ -1,0 +1,9 @@
+{
+  "name": "canvas-impact-analysis",
+  "version": "1.0.0",
+  "description": "Produce a deployment impact assessment for a pull request: trace the behavior change, split the deployment surfaces by the variable that decides breakage, validate claims against the real code and chart defaults, and post a verdict-first matrix comment with rollout and revert paths. Use when asked to \"run an impact analysis\", \"assess the blast radius\", \"what does this PR change for OHE/SaaS\", or \"impact assessment for this PR\". Read-only: analysis and one PR comment, never approvals or merges.",
+  "author": {
+    "name": "OpenHands",
+    "email": "contact@all-hands.dev"
+  }
+}
