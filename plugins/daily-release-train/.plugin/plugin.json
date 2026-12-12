@@ -55,7 +55,7 @@
           "default": 90,
           "minimum": 10,
           "maximum": 240,
-          "description": "Per-stage wait budget for CI / publishing workflows before declaring that stage blocked for this run."
+          "description": "Upper limit per stage for CI or publishing waits. The run-wide summary deadline can end a wait sooner."
         },
         "repos": {
           "type": "array",
