@@ -29,13 +29,15 @@ def safe_brief(topic):
     ):
         raise ValueError("Invalid repository issue submission details")
     safe_title(topic["title"])
-    for value in [
-        *(brief[field] for field in BRIEF_FIELDS),
-        *(section[field] for section in sections for field in ("heading", "text")),
-    ]:
-        if not safe_text(value):
+    for name in BRIEF_FIELDS:
+        if not safe_text(brief[name]):
             raise ValueError(
-                "Topic needs plain-language public text without private references"
+                f"brief.{name} needs plain-language public text without private references or code formatting"
+            )
+    for section in sections:
+        if not safe_text(section["heading"]) or not safe_text(section["text"]):
+            raise ValueError(
+                "brief.submission needs plain-language public text without private references or code formatting"
             )
     return brief
 
@@ -47,7 +49,7 @@ def safe_text(value):
         and redact(value) == value
         and not re.search(
             r"[<>\\`]|https?://|(?:^|[\s(])/?[\w.-]+/[\w./-]+"
-            r"|(?m:^\s*#)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+            r"|(?m:^\s*#)|\bw[1-9][0-9]*\b|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
             value,
             re.I,
         )
@@ -62,6 +64,9 @@ def safe_title(title):
 
 
 def public_reason(reason):
+    fallback = (
+        "Supporting priority rationale is retained in the private evidence index."
+    )
     if (
         not reason
         or len(reason) > 600
@@ -72,7 +77,11 @@ def public_reason(reason):
             re.I,
         )
     ):
-        return (
-            "Supporting priority rationale is retained in the private evidence index."
-        )
-    return " ".join(reason.split()).replace("@", "&#64;")
+        return fallback
+    reason = re.sub(
+        r"^(?:(?:ranked|priority)\s+)?P[0-3](?:\s*\([^)]*\))?\s*[:—-]\s*",
+        "",
+        reason.strip(),
+        flags=re.IGNORECASE,
+    )
+    return " ".join(reason.split()).replace("@", "&#64;") or fallback

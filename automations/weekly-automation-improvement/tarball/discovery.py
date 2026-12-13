@@ -6,7 +6,7 @@ from pathlib import Path
 from common import encode, read_artifact, redact, write_artifact, write_json
 from discovery_contracts import FindingSource, NeedsAttention, WorkDestination
 from discovery_store import DAY, DiscoveryStore
-from triage import plan_schema, prepare, validate
+from triage import prepare, validate
 from triage_agent import rank
 
 
@@ -65,7 +65,21 @@ def _run(
     retry,
     ranker,
 ):
-    collected = source.collect()
+    try:
+        collected = source.collect()
+    except Exception as error:
+        report = {
+            "status": "collection_incomplete",
+            "output": str(output),
+            "source_health": {"status": "incomplete"},
+            "collection_errors": [{"error": redact(str(error))[:600]}],
+            "errors": {},
+            "topics": [],
+            "dispositions": [],
+            "budget": budget.snapshot(),
+        }
+        write_json(output / "triage-report.json", report)
+        return report
     if hasattr(source, "legacy_finding"):
         store.migrate(state_dir / "state.json", source.legacy_finding)
     if retry and not dry_run:
@@ -103,7 +117,7 @@ def _run(
                 source,
                 destination,
                 output / "ranking",
-                plan_schema(limit),
+                limit,
                 budget,
             )
             batch_id = output.name

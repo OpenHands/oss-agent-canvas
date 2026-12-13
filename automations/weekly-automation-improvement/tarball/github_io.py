@@ -103,6 +103,7 @@ def work_item(row, repository):
         "body": row.get("body") or "",
         "state": row["state"].upper(),
         "createdAt": row.get("created_at"),
+        "closedAt": row.get("closed_at"),
         "labels": label_names(row),
         "id": row.get("id"),
         "locked": row.get("locked", False),

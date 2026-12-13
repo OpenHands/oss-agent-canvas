@@ -153,8 +153,16 @@ def test_fresh_work_progresses_while_missing_labels_exhaust_retries(discovery):
     decision = first["topics"][0]["topic"]["id"]
     assert first["topics"][0]["status"] == "pending"
     github.drop_topic_labels = False
+
+    def rank_distinct(config, credentials, context, findings, *args):
+        calls.append(list(findings.values()))
+        return plan(topic(*findings) | {"title": "Recover interrupted issue updates"})
+
     second = run(
-        [record(1), record(2)], override={"publication_attempts": 2}, now=NOW + 1
+        [record(1), record(2)],
+        override={"publication_attempts": 2},
+        now=NOW + 1,
+        ranker=rank_distinct,
     )
     assert [row["status"] for row in second["topics"]] == [
         "needs_attention",
@@ -388,3 +396,19 @@ def test_corrupt_saved_evidence_prevents_further_publication(discovery):
     assert retry["topics"][0]["status"] == "needs_attention"
     assert "evidence" in retry["topics"][0]["error"]
     assert len(calls) == 1 and len(topic_issues(github)) == before
+
+
+def test_collection_auth_failure_writes_report_without_destination_calls(
+    discovery, monkeypatch
+):
+    github, run, calls = discovery
+
+    def denied(self):
+        raise ValueError("Laminar HTTP 401")
+
+    monkeypatch.setattr(LaminarFindingSource, "collect", denied)
+    report = run([record(1)], dry_run=True)
+    assert report["status"] == "collection_incomplete"
+    assert report["collection_errors"] == [{"error": "Laminar HTTP 401"}]
+    assert (Path(report["output"]) / "triage-report.json").is_file()
+    assert not calls and not github.calls

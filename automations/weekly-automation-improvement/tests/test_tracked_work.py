@@ -85,3 +85,51 @@ def test_work_reference_survives_serialization_without_model_url(tmp_path):
     target["url"] = "https://github.com/Other/unapproved/issues/1"
     with pytest.raises(NeedsAttention, match="outside"):
         adapter.detail(target, 0)
+
+
+def test_foreign_managed_topic_is_a_read_only_duplicate_candidate(tmp_path):
+    from hashlib import sha256
+
+    github = GitHub()
+    digest = sha256(b"example-finding").hexdigest()
+    github.issues = [
+        issue(
+            1,
+            body=f"<!-- automation-improvement-backlog: {'a' * 20}/{'b' * 20} -->\n"
+            f"<!-- automation-improvement-finding: {digest} -->\nKnown previous work",
+        )
+    ]
+    adapter = destination(tmp_path, github)
+    (item,) = adapter.discover().values()
+    assert item["card"]["can_comment"] is False
+    assert item["finding_keys"] == [digest]
+    assert "Known previous work" in adapter.detail(item["target"], 0)["content"]
+    with pytest.raises(NeedsAttention):
+        adapter.publish(
+            "comment:0", {"id": "decision", "targets": [item["target"]]}, {}
+        )
+    assert not github.comments
+
+
+def test_closed_improvement_is_read_only_and_preserves_old_evidence_links(tmp_path):
+    from hashlib import sha256
+
+    github = GitHub()
+    event = "abcdef00-0000-0000-0000-000000000001"
+    github.issues = [
+        issue(
+            1,
+            state="closed",
+            labels=["automation-improvement"],
+            body=f"<!-- automation-improvement-topic: {'a' * 20} -->\n- Signal event `{event}` (private evidence).",
+        )
+    ]
+    adapter = destination(tmp_path, github)
+    (item,) = adapter.discover().values()
+    assert item["card"]["state"] == "CLOSED" and item["card"]["can_comment"] is False
+    assert item["finding_keys"] == [sha256(event.encode()).hexdigest()]
+    assert "private evidence" in adapter.detail(item["target"], 0)["content"]
+    with pytest.raises(NeedsAttention):
+        adapter.publish(
+            "comment:0", {"id": "decision", "targets": [item["target"]]}, {}
+        )

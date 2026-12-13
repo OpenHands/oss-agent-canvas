@@ -23,14 +23,20 @@ versions and retains uncertain attribution. The ranker pages one cached
 population snapshot and can inspect the original prepared finding or its trace.
 
 `WorkDestination` supplies compact work cards and bounded detail reads. It
-owns publication, receipt verification, summaries, and the index. The GitHub
+owns publication, receipt verification, summaries, and the index. Work owned
+by another run and recently updated closed improvement issues are available
+for matching as read-only work. The validator rejects publication for findings
+already attached to an existing issue. The GitHub
 adapter carries the canonical repository and issue identity into each
 recurrence decision. Readback verifies effect identity, evidence references
 and initial labels before the worker records success.
 
 The workflow keeps normalized findings and decisions in an owner-only
 SQLite ledger. The model sees only the discovery reads and structured finish.
-Its public brief passes validation before any publication decision is saved.
+Each public brief describes the observed impact, a sanitized example, the
+proposed change, and acceptance checks for the failure and a healthy control.
+The model gets one chance to correct a rejected plan before the worker
+validates it for publication.
 The worker owns GitHub credentials and supplies them to its GitHub subprocesses.
 
 The same decision and create marker are reused after a crash. A lost response

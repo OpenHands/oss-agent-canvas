@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import NotRequired, Protocol, TypedDict
 
 
 class Finding(TypedDict):
@@ -27,6 +27,7 @@ class Collection(TypedDict):
 class WorkEntry(TypedDict):
     card: dict
     target: dict
+    finding_keys: NotRequired[list[str]]
 
 
 class EvidenceAccess(Protocol):

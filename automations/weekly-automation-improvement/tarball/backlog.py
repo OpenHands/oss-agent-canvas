@@ -71,7 +71,9 @@ def event_markers(topic):
         "<!-- automation-improvement-finding: "
         + hashlib.sha256(value.encode()).hexdigest()
         + " -->\n"
-        for value in sorted(set(topic["representative_event_ids"]))
+        for value in sorted(
+            set(topic.get("finding_ids", topic["representative_event_ids"]))
+        )
     )
 
 

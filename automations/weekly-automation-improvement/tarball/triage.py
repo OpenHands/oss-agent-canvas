@@ -17,7 +17,16 @@ def object_schema(properties):
     }
 
 
-def plan_schema(limit):
+def plan_schema(limit, finding_refs=None):
+    fref = TEXT | {
+        "description": "Use a supplied f-number reference, such as f1. Never use a raw trace or event ID."
+    }
+    if finding_refs:
+        fref = fref | {"enum": list(finding_refs)}
+    wref = TEXT | {
+        "pattern": r"^w[1-9][0-9]*$",
+        "description": "Use the w-number returned by work search.",
+    }
     brief = object_schema(
         dict.fromkeys(BRIEF_FIELDS, TEXT)
         | {
@@ -32,10 +41,11 @@ def plan_schema(limit):
         "title": TEXT,
         "reason": TEXT,
         "priority": {"type": "integer", "minimum": 0, "maximum": 3},
-        "finding_refs": {"type": "array", "items": TEXT, "minItems": 1},
+        "finding_refs": {"type": "array", "items": fref, "minItems": 1},
         "representative_refs": {
             "type": "array",
-            "items": TEXT,
+            "description": "Choose a subset of this decision's finding_refs.",
+            "items": fref,
             "minItems": 1,
             "maxItems": limit,
         },
@@ -53,7 +63,7 @@ def plan_schema(limit):
                     | {
                         "work_refs": {
                             "type": "array",
-                            "items": TEXT,
+                            "items": wref,
                             "minItems": 1,
                             "maxItems": 5,
                         },
@@ -64,7 +74,7 @@ def plan_schema(limit):
                 "type": "array",
                 "items": object_schema(
                     {
-                        "finding_refs": {"type": "array", "items": TEXT, "minItems": 1},
+                        "finding_refs": {"type": "array", "items": fref, "minItems": 1},
                         "status": {"enum": ["declined", "deferred"]},
                         "reason": TEXT,
                         "reconsider": {"enum": ["never", "next_week", "new_evidence"]},
@@ -101,6 +111,7 @@ def prepare(findings, work, recent):
         reference: {
             "group": item["group"],
             "severity": item["severity"],
+            "observed_at": item["observed_at"],
             "automations": item["automations"],
             "automation_names": item["automation_names"],
             "attribution": item["attribution"],
@@ -109,10 +120,33 @@ def prepare(findings, work, recent):
         for reference, item in references.items()
     }
     catalog = {f"w{index}": item for index, item in enumerate(work.values(), 1)}
-    return {"groups": cards, "findings": rows, "recent": recent}, references, catalog
+    for reference, matches in recorded_findings(references, catalog).items():
+        rows[reference]["already_recorded_on"] = matches
+    return (
+        {
+            "finding_refs": list(references),
+            "findings": rows,
+            "groups": cards,
+            "recent": recent,
+        },
+        references,
+        catalog,
+    )
 
 
-def _references(values, available, maximum=None):
+def recorded_findings(findings, catalog):
+    by_key = defaultdict(list)
+    for reference, work in catalog.items():
+        for key in work.get("finding_keys", ()):
+            by_key[key].append(reference)
+    return {
+        reference: matches
+        for reference, item in findings.items()
+        if (matches := by_key.get(hashlib.sha256(item["id"].encode()).hexdigest()))
+    }
+
+
+def _references(values, available, label, maximum=None):
     if (
         not isinstance(values, list)
         or not values
@@ -120,7 +154,9 @@ def _references(values, available, maximum=None):
         or any(not isinstance(value, str) or value not in available for value in values)
         or len(set(values)) != len(values)
     ):
-        raise ValueError("Decision contains an unknown, repeated, or invalid reference")
+        raise ValueError(
+            f"{label} must contain distinct references from its allowed set"
+        )
     return set(values)
 
 
@@ -129,9 +165,10 @@ def validate(result, findings, work, limit, batch):
 
     validate_schema(result, plan_schema(limit))
     topics, dispositions, seen = [], [], set()
+    recorded = recorded_findings(findings, work)
 
     def assign(references):
-        members = _references(references, findings)
+        members = _references(references, findings, "finding_refs")
         if members & seen:
             raise ValueError("A finding was assigned to multiple decisions")
         seen.update(members)
@@ -140,8 +177,17 @@ def validate(result, findings, work, limit, batch):
     for kind, field in (("topic", "topics"), ("recurrence", "recurrences")):
         for value in result[field]:
             members = assign(value["finding_refs"])
+            existing = sorted(set(value["finding_refs"]) & recorded.keys())
+            if existing:
+                raise ValueError(
+                    "These findings are already recorded on existing work and must be declined: "
+                    + ", ".join(existing)
+                )
             examples = _references(
-                value["representative_refs"], value["finding_refs"], limit
+                value["representative_refs"],
+                value["finding_refs"],
+                "representative_refs",
+                limit,
             )
             used_units, used_conversations = set(), set()
             for reference in examples:
@@ -161,9 +207,33 @@ def validate(result, findings, work, limit, batch):
             safe_title(value["title"])
             targets = []
             if kind == "recurrence":
-                _references(value["work_refs"], work, 5)
+                _references(value["work_refs"], work, "work_refs", 5)
+                if any(
+                    work[ref]["card"].get("can_comment") is False
+                    for ref in value["work_refs"]
+                ):
+                    raise ValueError(
+                        "A matching work item is read-only. Decline the covered finding instead of adding a recurrence."
+                    )
                 targets = [work[ref]["target"] for ref in value["work_refs"]]
             else:
+                references = set(
+                    re.findall(r"\bw[1-9][0-9]*\b", value["reason"].casefold())
+                )
+                if references & work.keys():
+                    raise ValueError(
+                        "A new topic cites an existing work reference. Use recurrence for the same mechanism, decline read-only coverage, or explain what is distinct without internal references."
+                    )
+                title = re.sub(r"\W+", " ", value["title"].casefold()).strip()
+                if any(
+                    entry["card"].get("state") != "CLOSED"
+                    and title
+                    == re.sub(r"\W+", " ", entry["card"]["title"].casefold()).strip()
+                    for entry in work.values()
+                ):
+                    raise ValueError(
+                        "A new topic repeats an existing work title. Reuse the matching work."
+                    )
                 safe_brief(value)
             identifiers = sorted(findings[ref]["id"] for ref in examples)
             topics.append(
@@ -197,18 +267,31 @@ def validate(result, findings, work, limit, batch):
                 "reconsider": value["reconsider"],
             }
         )
-    if seen != findings.keys():
-        raise ValueError("Every prepared finding needs exactly one disposition")
+    missing = findings.keys() - seen
+    if missing:
+        raise ValueError(
+            "Assign each of these findings exactly once: " + ", ".join(sorted(missing))
+        )
     return sorted(topics, key=lambda topic: topic["priority"]), dispositions
 
 
 def search_work(catalog, query, offset):
-    terms = set(re.findall(r"[\w-]+", query.casefold()))
+    terms = set(re.findall(r"[\w]+", query.casefold())) - {
+        "the",
+        "of",
+        "a",
+        "to",
+        "and",
+        "in",
+        "with",
+        "for",
+    }
     matches = []
     for reference, item in catalog.items():
         public = item["card"]
-        text = encode(public).casefold()
-        score = sum(term in text for term in terms)
+        text = set(re.findall(r"[\w]+", encode(public).casefold()))
+        title = set(re.findall(r"[\w]+", public["title"].casefold()))
+        score = len(terms & text) + 2 * len(terms & title)
         if score or not terms:
             matches.append((-score, reference, public))
     matches.sort(key=lambda result: result[0])

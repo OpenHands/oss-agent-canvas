@@ -1,5 +1,7 @@
 import base64
+import datetime as dt
 import functools
+import hashlib
 import json
 import re
 import subprocess
@@ -10,6 +12,7 @@ from common import page, redact
 from discovery_contracts import NeedsAttention, WorkEntry
 from epic import EPIC, ISSUE_URL, WEEKLY, is_index, issue_line
 from github_io import (
+    IMPROVEMENT_LABEL,
     WORK_URL,
     GitHubClient,
     github_pages,
@@ -51,6 +54,17 @@ class GitHubWorkDestination:
             ]
         return self.cache[key]
 
+    def _closed_history(self, repository):
+        since = dt.datetime.now(dt.UTC) - dt.timedelta(days=90)
+        endpoint = (
+            f"repos/{repository}/issues?state=closed&per_page=100&labels={IMPROVEMENT_LABEL}"
+            f"&since={since.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        )
+        return [
+            self._listing_item(row, repository)
+            for row in github_pages(endpoint, self.request)
+        ]
+
     def _listing_item(self, row, repository):
         item = work_item(row, repository)
         marker = identity(item, self.scope)
@@ -58,6 +72,9 @@ class GitHubWorkDestination:
         return item | {
             "managed": marker,
             "has_identity": bool(IDENTITY.search(body)),
+            "finding_keys": _finding_keys(body)
+            if IDENTITY.search(body) or IMPROVEMENT_LABEL in item["labels"]
+            else [],
             "index": is_index(body),
             "excerpt": re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL).strip()[:360],
         }
@@ -74,32 +91,39 @@ class GitHubWorkDestination:
         catalog = {}
         isolated = self.config.get("isolated_validation", False)
         for repository in self.policy["repositories"]:
-            for item in self._list(repository, topics=isolated):
+            rows = self._list(repository, topics=isolated)
+            if not isolated:
+                rows = [*rows, *self._closed_history(repository)]
+            for item in rows:
                 marker = item["managed"]
                 match = WORK_URL.fullmatch(item["url"])
                 if (
-                    item["state"] != "OPEN"
-                    or item["locked"]
+                    item["locked"]
                     or type(item["id"]) is not int
                     or not match
                     or match[4]
                     or match[1].casefold() != repository.casefold()
                     or item["index"]
-                    or (item["has_identity"] and not marker)
                     or (isolated and not marker)
                 ):
                     continue
                 target = {key: item[key] for key in ("id", "url", "repository", "kind")}
                 target["topic_id"] = marker
+                can_comment = item["state"] == "OPEN" and (
+                    not item["has_identity"] or bool(marker)
+                )
                 catalog[item["url"].casefold()] = {
                     "target": target,
+                    "finding_keys": item["finding_keys"],
                     "card": redact(
                         {
                             "url": item["url"],
                             "title": item["title"][:200],
                             "state": item["state"],
+                            "closed_at": item["closedAt"],
                             "labels": item["labels"][:12],
                             "kind": item["kind"],
+                            "can_comment": can_comment,
                             "managed_topic": marker,
                             "excerpt": item["excerpt"],
                         }
@@ -107,7 +131,7 @@ class GitHubWorkDestination:
                 }
         return catalog
 
-    def _current(self, target):
+    def _current(self, target, *, reading_only=False):
         url = target["url"]
         match = WORK_URL.fullmatch(url)
         if (
@@ -131,11 +155,11 @@ class GitHubWorkDestination:
             url.casefold() != item["url"].casefold()
             or target["id"] != item["id"]
             or target["kind"] != item["kind"]
-            or item["state"] != "OPEN"
+            or (not reading_only and item["state"] != "OPEN")
             or item["locked"]
             or is_index(item["body"])
             or target["topic_id"] != marker
-            or (IDENTITY.search(item["body"]) and not marker)
+            or (not reading_only and IDENTITY.search(item["body"]) and not marker)
         ):
             raise NeedsAttention(
                 "Recurrence target changed, closed or locked since discovery"
@@ -143,7 +167,7 @@ class GitHubWorkDestination:
         return item
 
     def detail(self, target, offset):
-        return page(self._current(target)["body"], offset)
+        return page(self._current(target, reading_only=True)["body"], offset)
 
     @functools.cached_property
     def guide(self):
@@ -373,6 +397,21 @@ class GitHubWorkDestination:
                 expected=latest.get("marker"),
             )
         return {"status": "refreshed", "url": url, "open_issues": len(rows)}
+
+
+def _finding_keys(body):
+    hashes = re.findall(
+        r"(?m)^<!-- automation-improvement-finding: ([a-f0-9]{64}) -->$", body
+    )
+    previous = re.findall(
+        r"(?m)^<!-- automation-improvement-event: ([0-9a-f-]{36}) -->$", body
+    )
+    if body.startswith("<!-- automation-improvement-topic:"):
+        previous.extend(re.findall(r"(?m)^- Signal event `([a-f0-9-]{36})` ", body))
+    return sorted(
+        set(hashes)
+        | {hashlib.sha256(identifier.encode()).hexdigest() for identifier in previous}
+    )
 
 
 def _missing(error):

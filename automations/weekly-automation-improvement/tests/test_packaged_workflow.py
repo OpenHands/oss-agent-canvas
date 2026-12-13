@@ -22,6 +22,8 @@ class FixtureServer(ThreadingHTTPServer):
         self.rows = [record(1), record(2)]
         self.behavior = "topic"
         self.representatives = 1
+        self.bad_first_plan = None
+        self.received_correction = False
 
     def model(self, payload, mode):
         assert {
@@ -64,6 +66,20 @@ class FixtureServer(ThreadingHTTPServer):
                 result = plan(
                     topic(*refs, representatives=refs[: self.representatives])
                 )
+            if self.bad_first_plan and not self.received_correction:
+                sdk_rejected_uuid = (
+                    self.bad_first_plan == "raw_reference"
+                    and self.model_turns[-1:] == ["finish"]
+                    and self.rows[0]["event"]["id"] in text
+                )
+                if "Your plan was rejected." in text or sdk_rejected_uuid:
+                    self.received_correction = True
+                elif self.bad_first_plan == "public_text":
+                    result["topics"][0]["brief"]["example"] = "Read `private details`."
+                else:
+                    result["topics"][0]["representative_refs"] = [
+                        self.rows[0]["event"]["id"]
+                    ]
             arguments = {"message": "Prepared a discovery plan.", **result}
         self.model_turns.append(name)
         serial = len(self.model_turns)
@@ -281,16 +297,18 @@ def packaged(tmp_path):
 def test_packaged_live_collection_publish_recur_and_replay(packaged, mode, limit):
     server, run, root = packaged
     server.representatives = limit
+    server.bad_first_plan = "public_text" if mode == "chat" else "raw_reference"
     settings = {"api_mode": mode, "num_retries": 0, "max_run_seconds": 25}
     first = run("--limit", str(limit), triage_agent=settings)
     assert first["status"] == "published" and first["finding_counts"] == {"handled": 2}
     assert len(first["topics"][0]["topic"]["representative_event_ids"]) == limit
-    assert server.model_turns == ["read_discovery", "finish"]
+    assert server.model_turns == ["read_discovery", "finish", "finish"]
+    assert server.received_correction
     assert server.laminar_calls
     path = root / "state.json"
     before = path.read_bytes()
     assert run(triage_agent=settings)["status"] == "no_unhandled_findings"
-    assert before == path.read_bytes() and len(server.model_turns) == 2
+    assert before == path.read_bytes() and len(server.model_turns) == 3
 
     server.rows = [record(3)]
     server.behavior = "recurrence"

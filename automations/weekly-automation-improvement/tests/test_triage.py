@@ -147,3 +147,48 @@ def test_worker_identity_varies_with_batch_and_priorities_sort():
     second, _ = validate(result, refs, work, 1, "batch-2")
     assert [row["priority"] for row in first] == [0, 3]
     assert len({row["id"] for row in first + second}) == 4
+
+
+def test_public_quality_feedback_identifies_field_and_removes_duplicate_priority():
+    from public_text import public_reason
+
+    _, refs, work = prepare([finding("one")], {}, [])
+    draft = topic("f1")
+    draft["brief"]["validation"] = "Inspect the `private output`."
+    with pytest.raises(ValueError, match=r"brief\.validation"):
+        validate(plan(draft), refs, work, 1, "batch")
+    assert (
+        public_reason("P2 (medium): One check result was misreported.")
+        == "One check result was misreported."
+    )
+
+
+def test_replayed_finding_and_read_only_work_are_visible_without_publication():
+    from hashlib import sha256
+
+    catalog = {
+        "existing": {
+            "card": {"title": "Investigate the same failure", "can_comment": False},
+            "target": {"id": 1},
+            "finding_keys": [sha256(b"one").hexdigest()],
+        }
+    }
+    context, refs, work = prepare([finding("one"), finding("two")], catalog, [])
+    assert context["findings"]["f1"]["already_recorded_on"] == ["w1"]
+    with pytest.raises(ValueError, match="already recorded"):
+        validate(
+            plan(topic("f1"), dispositions=[disposition("f2")]), refs, work, 1, "batch"
+        )
+    with pytest.raises(ValueError, match="read-only"):
+        validate(
+            plan(recurrences=[recurrence("f2")], dispositions=[disposition("f1")]),
+            refs,
+            work,
+            1,
+            "batch",
+        )
+    redundant = topic("f2") | {"reason": "The workflow defect is tracked by w1."}
+    with pytest.raises(ValueError, match="cites an existing"):
+        validate(
+            plan(redundant, dispositions=[disposition("f1")]), refs, work, 1, "batch"
+        )
