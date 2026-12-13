@@ -1,10 +1,12 @@
 import copy
 import json
 import uuid
+
 import pytest
-from test_support import SIGNAL, frozen
 import triage_workflow as weekly
 import workflow_runtime
+from events import collect_events
+from test_support import SIGNAL, arguments, frozen
 
 
 def record(number=1, automation=1, conversation=None):
@@ -64,34 +66,6 @@ def inventory(records):
     return value
 
 
-def test_backlog_survives_window_and_sampling_only_version_changes():
-    old = record()
-    old["definition"].update(prompt="same instruction", sampleRate=5)
-    state = {"events": {}, "backlog": {old["event"]["id"]: old}}
-    current = inventory([])
-    current["flow1_signal"].update(prompt="same instruction", sampleRate=50, version=2)
-    assert weekly.update_backlog(state, current, []) == [old]
-    current["flow1_signal"]["prompt"] = "a different detector"
-    assert weekly.update_backlog(state, current, []) == []
-    assert len(state["backlog"]) == 1
-
-
-def test_handled_and_superseded_findings_leave_backlog():
-    old = record()
-    identifier = old["event"]["id"]
-    state = {
-        "events": {identifier: {"status": "rejected"}},
-        "backlog": {identifier: old},
-    }
-    assert weekly.update_backlog(state, inventory([old]), []) == []
-    state["events"] = {}
-    state["backlog"][identifier] = old
-    current = inventory([])
-    current["latest_runs"] = [old["run"] | {"event_id": str(uuid.UUID(int=0))}]
-    assert weekly.update_backlog(state, current, []) == []
-    assert not state["backlog"]
-
-
 @pytest.mark.parametrize(
     "previous,rate,patch_count",
     [(5, 50, 1), (50, 50, 0), (50, None, 1), (None, None, 0)],
@@ -128,29 +102,6 @@ def test_configure_signal_rejects_invalid_percentage_without_network():
             configure_rate(None, "", SIGNAL, rate)
 
 
-def test_failed_reanalysis_does_not_reuse_older_finding():
-    old = record()
-    identifier = old["event"]["id"]
-    state = {"events": {}, "backlog": {identifier: old}}
-    current = inventory([])
-    current["latest_runs"] = [old["run"] | {"status": "FAILED"}]
-    assert weekly.update_backlog(state, current, []) == []
-    assert not state["backlog"]
-
-
-def test_laminar_sdk_uses_reachable_http_transport(monkeypatch):
-    monkeypatch.delenv("LMNR_FORCE_HTTP", raising=False)
-    workflow_runtime.load_environment(
-        {
-            "laminar_base_url": "https://example.test",
-            "llm_base_url": "https://proxy.test",
-        }
-    )
-    import os
-
-    assert os.environ["LMNR_FORCE_HTTP"] == "true"
-
-
 @pytest.mark.parametrize(
     "name,value",
     [
@@ -171,49 +122,49 @@ def test_invalid_top_level_config_fails_before_access(name, value, monkeypatch):
         weekly.run({"repository": "Example/automation", name: value})
 
 
-def test_only_explicit_repositories_are_registered_and_missing_checkouts_are_context(
-    tmp_path, monkeypatch
-):
-    def revision(config):
-        if config["repository"].endswith("software-agent-sdk"):
-            raise FileNotFoundError("canonical checkout unavailable")
-        return "a" * 40
-
-    monkeypatch.setattr(weekly, "source_revision", revision)
-    catalog = weekly.repository_catalog(
-        {
-            "repository": "Example/automation",
-            "checkout": str(tmp_path / "automation"),
-            "repositories": {
-                "OpenHands/software-agent-sdk": {"checkout": str(tmp_path / "sdk")}
-            },
-        }
+def test_summary_collection_covers_all_events_without_loading_trajectories(tmp_path):
+    records = [record(1), record(2), record(3, automation=2), record(4)]
+    frame = inventory(records)
+    frame["flow1_signal"].update(
+        version=2, prompt="same detector", structuredOutput={"type": "object"}
     )
-    weekly.pin_revisions(catalog)
-    assert catalog["Example/automation"]["revision"] == "a" * 40
-    assert "unavailable" in catalog["OpenHands/software-agent-sdk"]["error"]
-    assert "OpenHands/extensions" not in catalog
-
-
-@pytest.mark.parametrize("status", ["FAILED", "COMPLETED", "PROCESSING"])
-def test_older_inventory_cannot_revive_a_superseded_finding(tmp_path, status):
-    old = record()
-    state, history = {"events": {}}, tmp_path / "history.sqlite3"
-    assert weekly.update_backlog(state, inventory([old]), [], history) == [old]
-    newer = inventory([])
-    newer["latest_runs"] = [
-        old["run"]
-        | {"status": status, "event_id": None, "updated_at": "2026-12-01T00:00:00Z"}
+    history = [
+        {
+            "version": 1,
+            "definition": {
+                "llmModel": "flow-1",
+                "structuredOutputSchema": {"type": "object"},
+            },
+        },
+        {"version": 3, "definition": {"llmModel": "other-model"}},
     ]
-    assert weekly.update_backlog(state, newer, [], history) == []
-    assert weekly.update_backlog(state, inventory([old]), [], history) == []
 
+    class Client:
+        args = arguments(tmp_path, signal_id=frame["flow1_signal"]["id"], limit=1)
+        base = "https://example.test"
+        measurements = []
 
-def test_completed_finding_wins_over_tied_progress_in_either_order(tmp_path):
-    old = record()
-    state, history = {"events": {}}, tmp_path / "history.sqlite3"
-    frame = inventory([old])
-    frame["latest_runs"].append(old["run"] | {"status": "PROCESSING", "event_id": None})
-    assert weekly.update_backlog(state, frame, [], history) == [old]
-    frame["latest_runs"].reverse()
-    assert weekly.update_backlog(state, frame, [], history) == [old]
+        def request(self, url):
+            if url.endswith("/versions"):
+                return {"versions": history}
+            return (
+                frame["flow1_signal"] if "/signals/" in url else frame["flow1_profile"]
+            )
+
+        def query(self, sql):
+            if "FROM signal_runs" in sql:
+                return [item["run"] for item in records]
+            if "FROM signal_events" in sql:
+                return [item["event"] for item in records]
+            return [item["owner"] for item in records]
+
+        def load_sample(self, sample):
+            pytest.fail("Inventory must not hydrate trajectories")
+
+    result = collect_events(Client())
+    assert len(result["events"]) == 4
+    assert result["selection"]["method"] == "all_persisted_findings"
+    assert result["selection"]["sample_size"] == 4
+    assert not result["collection_errors"]
+    assert set(result["flow1_definitions"]) == {"1", "2"}
+    assert all(item["definition"]["version"] == 1 for item in result["events"])

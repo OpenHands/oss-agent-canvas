@@ -1,0 +1,78 @@
+from threading import Lock
+from typing import Literal
+
+from common import encode, redact
+from openhands.sdk.tool import (
+    Action,
+    Observation,
+    ToolDefinition,
+    ToolExecutor,
+    register_tool,
+)
+from pydantic import Field
+
+readers = {}
+
+
+class DiscoveryReadAction(Action):
+    section: Literal[
+        "brief", "search", "work", "guidance", "finding", "runs", "spans", "span"
+    ]
+    reference: str = Field(
+        max_length=200,
+        description="Work search words, work ref, automation ID for runs, or finding ref.",
+    )
+    offset: int = Field(ge=0, le=10_000_000, description="Page offset. Start at zero.")
+    part: str = Field(
+        max_length=64,
+        description="Span ID for a span or a run classification. Otherwise empty.",
+    )
+    field: Literal["", "input", "output"]
+
+
+class DiscoveryReadObservation(Observation):
+    pass
+
+
+class DiscoveryReadExecutor(ToolExecutor):
+    def __init__(self, read):
+        self.read = read
+        self.lock = Lock()
+
+    def __call__(self, action, conversation=None):
+        try:
+            with self.lock:
+                result = self.read(
+                    action.section,
+                    action.reference,
+                    action.offset,
+                    action.part,
+                    action.field,
+                )
+            return DiscoveryReadObservation.from_text(encode(redact(result)))
+        except KeyError:
+            return DiscoveryReadObservation.from_text(
+                "Reference is outside the prepared catalog", is_error=True
+            )
+        except (ValueError, OSError) as error:
+            return DiscoveryReadObservation.from_text(
+                redact(str(error))[:300], is_error=True
+            )
+
+
+class DiscoveryReadTool(ToolDefinition[DiscoveryReadAction, DiscoveryReadObservation]):
+    name = "read_discovery"
+
+    @classmethod
+    def create(cls, conv_state=None, *, reader_id):
+        return [
+            cls(
+                action_type=DiscoveryReadAction,
+                observation_type=DiscoveryReadObservation,
+                description="Read prepared findings, search existing work, read issue guidance, inspect source runs and spans. Use empty strings for unused reference, part and field.",
+                executor=DiscoveryReadExecutor(readers[reader_id]),
+            )
+        ]
+
+
+register_tool(DiscoveryReadTool.name, DiscoveryReadTool)

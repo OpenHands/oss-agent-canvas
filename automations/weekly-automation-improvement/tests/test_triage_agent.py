@@ -1,172 +1,54 @@
-import json
-import re
-import subprocess
-import sys
-from pathlib import Path
+import os
 
 import pytest
-
-from test_support import arguments
-from budget import RunBudget
-from common import read_artifact, read_json, write_json
-from test_support import install_sdk
-from test_triage import topic
-from test_weekly import inventory, record
-import topic_issue
-import triage
-import triage_agent
+from agent_runtime import ranking_environment
+from common import read_artifact, register_secret, replace_json, write_artifact
+from finding_source import LaminarFindingSource
+from test_weekly import SIGNAL, inventory, record
 
 
-@pytest.mark.parametrize("status", ["finished", "error"])
-def test_triage_agent_reads_the_issue_and_private_preparation_before_ranking(
-    tmp_path, monkeypatch, capsys, status
-):
-    rows = [record(1), record(2, automation=2)]
-    rows[0]["event"]["payload"] = json.dumps(
-        {"summary": "PRIVATE ORIGINAL OBSERVATION", "signature": "example"}
-    )
-    frame = tmp_path / "inventory.json"
-    write_json(frame, inventory(rows))
-    output = tmp_path / "run" / "triage"
-    output.mkdir(parents=True)
-    monkeypatch.setattr(
-        topic_issue, "command", lambda *a: pytest.fail("Rank must not write to GitHub")
-    )
-    monkeypatch.delenv("LMNR_PROJECT_API_KEY", raising=False)
-
-    def execute(workspace):
-        root = output / "triage-agent"
-        context = root / "context.json"
-        triage_agent.evidence(context, "read_issue", {"section": "all", "offset": 0})
-        brief = json.loads(capsys.readouterr().out)
-        assert "Prepared 2 findings across 2 automations" in brief["content"]
-        assert "PRIVATE ORIGINAL OBSERVATION" not in brief["content"]
-        reference = re.search(r"catalog `([^`]+)`", brief["content"])[1]
-        triage_agent.evidence(
-            context, "read_issue_artifact", {"reference": reference, "offset": 0}
-        )
-        index = json.loads(json.loads(capsys.readouterr().out)["content"])
-        reference = next(
-            row["reference"] for row in index if row["name"] == "signal-records.json"
-        )
-        snapshot = read_json(context)
-        assert (
-            Path(snapshot["signal_records_path"])
-            == Path(snapshot["issue_evidence_dir"]) / reference
-        )
-        triage_agent.evidence(
-            context, "read_issue_artifact", {"reference": reference, "offset": 0}
-        )
-        data = json.loads(capsys.readouterr().out)
-        assert "PRIVATE ORIGINAL OBSERVATION" in data["content"]
-        (root / "result.json").write_text(
-            json.dumps(
-                {
-                    "topics": [topic("e1", "one-issue", 1)],
-                    "recurrences": [],
-                    "no_action_reason": "",
-                }
-            )
-        )
-        check = subprocess.run(
-            [
-                sys.executable,
-                triage_agent.__file__,
-                "validate",
-                "--context",
-                str(context),
-            ],
-            text=True,
-            capture_output=True,
-        )
-        assert check.returncode == 0, check.stderr
-        assert check.stdout.strip() == "Valid triage result"
-        captured["instance"].state.execution_status.value = status
-
-    captured = install_sdk(monkeypatch, execute)
-    args = arguments(
-        output,
-        model="openai/gpt-6-luna",
-        repository="Example/source",
-        checkout=str(tmp_path),
-        state_dir=str(tmp_path / "state"),
-        triage_week="2026-W44",
-        run_id="run",
-        repositories={},
-        work_scope={},
-        isolated_validation=False,
-        topic_namespace="shared",
-        inventory_path=str(frame),
-        evidence_location="Authenticated worker",
-    )
-    args.budget = RunBudget({"max_inference_cost_usd": 2, "max_run_seconds": 60})
-    if status == "error":
-        with pytest.raises(ValueError, match="did not finish"):
-            triage.triage(args, rows, [])
-        assert not (output / "triage-result.json").exists()
-    else:
-        plan = triage.triage(args, rows, [])
-        assert plan["updates"][0]["topic"]["priority"] == 1
-        assert "Private ranking receipt" in plan["brief_body"]
-        assert "PRIVATE ORIGINAL OBSERVATION" not in plan["brief_body"]
-        assert (
-            plan["records_path"]
-            == read_json(output / "triage-agent" / "context.json")[
-                "signal_records_path"
-            ]
-        )
-    assert args.budget.cost == 0.12
-    assert captured["llm"]["model"] == "openai/gpt-6-luna"
-    assert captured["instance"].max_budget_per_run == 2
-    assert captured["conversation"]["max_iteration_per_run"] == 40
-    assert "Start with the private brief" in captured["prompt"]
-    assert (
-        "Return recurrence decisions even if all findings are already tracked"
-        in captured["prompt"]
-    )
-    assert captured["closed"]
-    measurement = json.loads((output / "triage-agent/measurement.json").read_text())
-    assert measurement["role"] == "triage"
-    context = read_json(output / "triage-agent" / "context.json")
-    assert "Prepared 2 findings across 2 automations" in context["issue"]["body"]
-    assert not list(output.rglob("signal-records.json"))
-
-
-def test_private_catalog_is_complete_paged_and_scoped(tmp_path):
-    root = tmp_path / "private"
-    content = "Observation. " * 2200
-    catalog, _ = triage_agent.archive(
-        root, {"trace.json": {"content": content, "api_key": "private-key"}}
-    )
-    reference = json.loads(read_artifact(root, catalog))[0]["reference"]
-    context = {"issue_evidence_dir": str(root)}
-    data, offset = "", 0
-    while offset is not None:
-        page = triage_agent.read_preparation(
-            context, "read_issue_artifact", {"reference": reference, "offset": offset}
-        )
-        data += page["content"]
-        offset = page["next_offset"]
-    assert json.loads(data) == {"content": content, "api_key": "[REDACTED]"}
-    with pytest.raises(ValueError, match="reference"):
-        read_artifact(root, "../foreign.json")
+def test_private_evidence_is_content_addressed_and_tamper_checked(tmp_path):
+    sentinel = "fixture-secret-for-redaction"
+    register_secret(sentinel)
+    reference = write_artifact(tmp_path, "source.json", {"content": sentinel})[
+        "reference"
+    ]
+    assert sentinel not in read_artifact(tmp_path, reference)
+    assert "[REDACTED]" in read_artifact(tmp_path, reference)
+    (tmp_path / reference).write_text("modified")
     with pytest.raises(ValueError, match="modified"):
-        (root / reference).write_text("{}")
-        read_artifact(root, reference)
+        read_artifact(tmp_path, reference)
 
 
-def test_raw_triage_reads_reject_other_automations_before_contacting_laminar(tmp_path):
-    context = tmp_path / "context.json"
-    write_json(
-        context,
+def test_ranking_environment_does_not_export_laminar_and_github_credentials(
+    monkeypatch,
+):
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setenv("LMNR_PROJECT_API_KEY", "test-laminar")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://telemetry.example.test")
+    with ranking_environment():
+        assert "GH_TOKEN" not in os.environ
+        assert "LMNR_PROJECT_API_KEY" not in os.environ
+        assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in os.environ
+    assert os.environ["GH_TOKEN"] == "test-token"
+
+
+def test_frozen_finding_reader_reuses_snapshot_and_reports_foreign_references(tmp_path):
+    path = tmp_path / "input.json"
+    frozen = inventory([record()])
+    replace_json(path, frozen)
+    source = LaminarFindingSource(
         {
-            "issue": {"number": 0, "url": None, "body": "preview"},
-            "repository": "Example/source",
-            "issue_evidence_dir": str(tmp_path),
-            "automation_ids": ["approved"],
+            "input": str(path),
+            "project_id": frozen["project_id"],
+            "signal_id": SIGNAL,
+            "laminar_base_url": "https://example.test",
         },
+        {},
     )
-    with pytest.raises(ValueError, match="prepared inventory"):
-        triage_agent.evidence(
-            context, "search_runs", {"classification": "all", "offset": 0}, "foreign"
-        )
+    (finding,) = source.collect()["findings"]
+    reader = source.reader({"f1": finding}, tmp_path / "reads")
+    assert "Failure hidden" in reader.read("finding", "f1", 0)["content"]
+    assert source.client is None
+    with pytest.raises(KeyError):
+        reader.read("finding", "f2", 0)

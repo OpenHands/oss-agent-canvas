@@ -9,7 +9,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "tarball"))
 from raw_evidence import EvidenceReader, population
 
-
 OWNER = str(uuid.UUID(int=1))
 TRACE = str(uuid.UUID(int=2))
 SPAN = str(uuid.UUID(int=3))

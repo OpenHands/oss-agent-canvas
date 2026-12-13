@@ -5,11 +5,11 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
-from common import encode, redact, timestamp
 from attribution import ownership
+from common import encode, redact, timestamp
 from flow1 import definition_key, estimated_cost, signal_definition
-from signal_history import latest_events
 from laminar import META, SESSION, object_value
+from signal_history import latest_events
 
 
 def signal_health(inventory):
@@ -157,6 +157,7 @@ def collect_events(client):
         "attribution_warnings": [],
     }
     snapshot["latest_runs"] = list(observed.values())
+    snapshot["run_owners"] = {}
     snapshot["events"] = collect_cards(client, snapshot, candidates)
     snapshot["collection_measurements"] = client.measurements
     return redact(snapshot)
@@ -183,6 +184,11 @@ def collect_cards(client, snapshot, candidates):
             f"AND id IN ({event_ids}) LIMIT {len(batch) + 1}"
         )
         ownership_incomplete = len(owners) > len(batch) * 3
+        by_trace = {trace: [] for trace in traces}
+        for owner in owners:
+            by_trace.setdefault(owner["trace_id"], []).append(owner)
+        if not ownership_incomplete and "run_owners" in snapshot:
+            snapshot["run_owners"].update(by_trace)
         if len(events) > len(batch):
             snapshot["collection_errors"].extend(
                 {
@@ -197,9 +203,7 @@ def collect_cards(client, snapshot, candidates):
             by_id.setdefault(event["id"], []).append(event)
         for event_id in batch:
             run = candidates[event_id]
-            matches = [
-                owner for owner in owners if owner["trace_id"] == run["trace_id"]
-            ]
+            matches = by_trace[run["trace_id"]]
             try:
                 if len(by_id.get(event_id, [])) != 1:
                     raise ValueError("Missing or ambiguous Signal event")

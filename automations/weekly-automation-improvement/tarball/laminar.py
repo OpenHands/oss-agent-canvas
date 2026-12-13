@@ -6,6 +6,7 @@ import urllib.parse
 import urllib.request
 
 from common import encode
+from sources import NoRedirect
 
 SESSION = "lmnr.association.properties.session_id"
 META = "lmnr.association.properties.metadata."
@@ -23,8 +24,12 @@ def object_value(value):
 class Laminar:
     def __init__(self, args):
         self.args = args
-        self.key = os.environ.get("LMNR_PROJECT_API_KEY", "")
-        self.base = os.environ.get("LMNR_BASE_URL", "").rstrip("/")
+        self.key = getattr(args, "key", None) or os.environ.get(
+            "LMNR_PROJECT_API_KEY", ""
+        )
+        self.base = (
+            getattr(args, "base", None) or os.environ.get("LMNR_BASE_URL", "")
+        ).rstrip("/")
         parsed = urllib.parse.urlparse(self.base)
         if not self.key or parsed.scheme not in ("https", "http"):
             raise ValueError("Set LMNR_PROJECT_API_KEY and an explicit LMNR_BASE_URL")
@@ -48,7 +53,9 @@ class Laminar:
         )
         started = time.monotonic()
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.build_opener(NoRedirect()).open(
+                request, timeout=timeout
+            ) as response:
                 raw = response.read(self.args.max_response_bytes + 1)
         except urllib.error.HTTPError as error:
             raise ValueError(f"Laminar HTTP {error.code}; no automatic retry") from None

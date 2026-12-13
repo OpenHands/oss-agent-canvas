@@ -17,10 +17,11 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install improvement workflow test dependencies
-        run: python -m pip install 'pytest>=8,<9' 'pydantic>=2,<3'
+        run: python -m pip install 'pytest>=8,<9' 'openhands-sdk==1.68.0'
       - name: Discover and run repository and automation tests
         env:
           SLACK_BOT_TOKEN: ci-test-placeholder
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
         run: |
           mapfile -t directories < <(find tests automations plugins -type f -name 'test_*.py' -printf '%h\n' | sort -u)
           if (( ${#directories[@]} == 0 )); then

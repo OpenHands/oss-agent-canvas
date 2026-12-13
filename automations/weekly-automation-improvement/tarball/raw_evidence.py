@@ -1,8 +1,8 @@
 import json
 import uuid
 
-from common import encode, redact, write_json
 from attribution import conversation_ids, ownership
+from common import encode, redact, write_json
 from laminar import META, SESSION
 
 
@@ -16,8 +16,11 @@ def population(client, inventory, automation_id):
     if not automation_ids:
         raise ValueError("Select at least one automation")
     latest = inventory.get("latest_runs", [])
-    owners = {}
-    traces = sorted({str(uuid.UUID(row["trace_id"])) for row in latest})
+    owners = {
+        trace: {encode(row): row for row in rows}
+        for trace, rows in inventory.get("run_owners", {}).items()
+    }
+    traces = sorted({str(uuid.UUID(row["trace_id"])) for row in latest} - owners.keys())
     for start in range(0, len(traces), 100):
         ids = ",".join(
             "'" + identifier + "'" for identifier in traces[start : start + 100]

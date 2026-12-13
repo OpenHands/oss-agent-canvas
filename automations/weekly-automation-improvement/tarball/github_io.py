@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 
@@ -13,6 +14,36 @@ def command(argv, cwd=None, strip=True, **kwargs):
         argv, cwd=cwd, capture_output=True, text=True, check=True, timeout=60, **kwargs
     ).stdout
     return output.strip() if strip else output
+
+
+class GitHubClient:
+    def __init__(self, config):
+        self.config = config
+        self.token = None
+
+    def __call__(self, argv, cwd=None, strip=True):
+        from common import register_secret
+        from sources import github_token
+
+        if self.token is None:
+            self.token = github_token(self.config)
+            register_secret(self.token)
+        names = (
+            "PATH",
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "GH_CONFIG_DIR",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        )
+        environment = {name: os.environ[name] for name in names if name in os.environ}
+        environment.update(
+            GH_TOKEN=self.token, GH_HOST="github.com", GH_PROMPT_DISABLED="1"
+        )
+        return command(argv, cwd, strip, env=environment)
 
 
 def github_pages(endpoint, request=command):
@@ -47,7 +78,8 @@ def label_names(row):
     ]
 
 
-def safe_work_link(destination, url, visibility):
+def safe_work_link(destination, url, visibility, request=None):
+    request = request or command
     match = WORK_URL.fullmatch(url)
     if not match:
         return False
@@ -57,7 +89,7 @@ def safe_work_link(destination, url, visibility):
     key = repository.casefold()
     if key not in visibility:
         try:
-            visibility[key] = not repository_private(repository, command)
+            visibility[key] = not repository_private(repository, request)
         except (OSError, ValueError, subprocess.SubprocessError):
             visibility[key] = False
     return visibility[key]
@@ -72,5 +104,7 @@ def work_item(row, repository):
         "state": row["state"].upper(),
         "createdAt": row.get("created_at"),
         "labels": label_names(row),
+        "id": row.get("id"),
+        "locked": row.get("locked", False),
         "kind": "pull" if "pull_request" in row else "issue",
     }

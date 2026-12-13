@@ -1,13 +1,11 @@
-import pytest
-
 import backlog
+import pytest
 import topic_issue
-from test_topic_issue import GitHub
 from common import read_json
-from tracked_work import matching
+from test_topic_issue import GitHub
 
 
-def test_topic_publish_labels_privacy_and_identity(tmp_path, monkeypatch):
+def test_topic_publish_labels_privacy_and_identity(tmp_path):
     config = {"repository": "Example/source", "project_id": "p", "signal_id": "s"}
     context = {
         "state_dir": str(tmp_path),
@@ -34,10 +32,15 @@ def test_topic_publish_labels_privacy_and_identity(tmp_path, monkeypatch):
         },
     }
     github = GitHub()
-    monkeypatch.setattr(topic_issue, "command", github)
     for _ in range(2):
         assert backlog.publish(
-            config, context, topic, None, tmp_path / "output", {"bug": "bug"}
+            config,
+            context,
+            topic,
+            None,
+            tmp_path / "output",
+            {"bug": "bug"},
+            request=github,
         ).endswith("/1")
     assert len(github.issues) == 1
     row = github.issues[0]
@@ -51,7 +54,6 @@ def test_topic_publish_labels_privacy_and_identity(tmp_path, monkeypatch):
     assert "### Steps to reproduce\n\nSubmit an empty comment." in row["body"]
     item = {"kind": "issue", "body": row["body"], "url": row["html_url"]}
     assert backlog.identity(item, backlog.namespace(config, tmp_path)) == topic["id"]
-    assert matching(topic | {"id": "b" * 20}, [item]) == [item["url"]]
     assert not topic_issue.public_issue_errors(row["body"])
     assert "private-finding" not in row["body"]
     ref = backlog.REFERENCE.search(row["body"])[1]

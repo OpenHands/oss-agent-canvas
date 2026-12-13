@@ -49,7 +49,8 @@ def public_issue_errors(body):
 
 
 class TopicIssue:
-    def __init__(self, repository, output, value):
+    def __init__(self, repository, output, value, *, request=None):
+        self.request = request or command
         self.repository, self.output, self.value = repository, output, value
         self.endpoint = f"repos/{repository}/issues/{value['number']}"
         self.sequence = 0
@@ -64,10 +65,11 @@ class TopicIssue:
         *,
         state_dir,
         labels=None,
-        legacy_payloads=(),
+        request=None,
     ):
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository):
             raise ValueError("Invalid issue repository")
+        request = request or command
         required = [IMPROVEMENT_LABEL] if labels is None else labels
         value = ensure_created(
             state_dir,
@@ -75,13 +77,12 @@ class TopicIssue:
             body.splitlines()[0],
             output / "create-issue.json",
             {"title": title, "body": body, "labels": required},
-            legacy_payloads=legacy_payloads,
-            request=command,
+            request=request,
         )
-        return cls(repository, output, value)
+        return cls(repository, output, value, request=request)
 
     def refresh(self):
-        self.value = json.loads(command(["gh", "api", self.endpoint]))
+        self.value = json.loads(self.request(["gh", "api", self.endpoint]))
 
     def update_body(self, body):
         if redact(body) != body:
@@ -92,7 +93,7 @@ class TopicIssue:
         payload = self.output / f"issue-body-{self.sequence:04d}.json"
         replace_json(payload, {"body": body})
         self.value = json.loads(
-            command(
+            self.request(
                 [
                     "gh",
                     "api",

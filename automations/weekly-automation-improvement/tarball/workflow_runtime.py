@@ -6,25 +6,27 @@ import sys
 from pathlib import Path
 
 from budget import RunBudget
-from common import encode, read_json, redact
+from common import encode, read_json, redact, register_secret
 from repository_scope import resolve
 
 
 def load_environment(config):
+    names = ("LMNR_PROJECT_API_KEY", "LITELLM_API_KEY", "LLM_API_KEY")
+    credentials = {name: os.environ[name] for name in names if name in os.environ}
     if config.get("credentials_file"):
         path = Path(config["credentials_file"]).expanduser()
         if path.stat().st_mode & 0o077:
             raise ValueError("Credentials file must be owner-only")
         values = read_json(path)
-        for name in ("LMNR_PROJECT_API_KEY", "LITELLM_API_KEY"):
-            if name in values:
-                os.environ[name] = values[name]
-    os.environ["LMNR_BASE_URL"] = config["laminar_base_url"]
-    os.environ.setdefault("LMNR_FORCE_HTTP", "true")
-    os.environ["LLM_BASE_URL"] = config["llm_base_url"]
+        credentials.update({name: values[name] for name in names if name in values})
+    if any(not isinstance(value, str) for value in credentials.values()):
+        raise ValueError("Credential values must be strings")
+    for value in credentials.values():
+        register_secret(value)
+    return credentials
 
 
-def run(config, run_locked, *, dry_run=False, limit=3):
+def run(config, run_locked, *, dry_run=False, limit=3, retry=None):
     if type(config.get("isolated_validation", False)) is not bool:
         raise ValueError("isolated_validation must be a boolean")
     profile = config.get("triage_agent_profile")
@@ -37,8 +39,19 @@ def run(config, run_locked, *, dry_run=False, limit=3):
     if type(limit) is not int or not 1 <= limit <= 3:
         raise ValueError("Select one to three representatives per topic")
     resolve(config)
+    if retry is not None and (dry_run or not re.fullmatch(r"[a-f0-9]{20}", retry)):
+        raise ValueError("A retry needs a decision ID and publication mode")
+    for name, low, high in (
+        ("finding_batch_size", 1, 200),
+        ("publication_attempts", 1, 8),
+        ("publication_retry_seconds", 0, 7 * 86400),
+        ("index_refresh_seconds", 3600, 7 * 86400),
+    ):
+        value = config.get(name, low)
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"{name} must be an integer from {low} to {high}")
     budget = RunBudget(config)
-    load_environment(config)
+    credentials = load_environment(config)
     state_dir = Path(config["state_dir"]).expanduser().resolve()
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = os.open(state_dir / "weekly.lock", os.O_CREAT | os.O_RDWR, 0o600)
@@ -48,7 +61,13 @@ def run(config, run_locked, *, dry_run=False, limit=3):
         except BlockingIOError:
             return {"status": "skipped_overlap"}
         return run_locked(
-            config, state_dir, dry_run=dry_run, limit=limit, budget=budget
+            config,
+            state_dir,
+            dry_run=dry_run,
+            limit=limit,
+            budget=budget,
+            credentials=credentials,
+            retry=retry,
         )
     finally:
         os.close(lock)
@@ -97,13 +116,19 @@ def main(run):
         help="Rank findings and write a private preview",
     )
     parser.add_argument("--limit", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument(
+        "--retry-decision",
+        help="Resume a publication decision listed as needs_attention",
+    )
     args = parser.parse_args()
 
     try:
         config = read_json(args.config)
         if args.input:
             config["input"] = str(args.input.resolve())
-        result = run(config, dry_run=args.dry_run, limit=args.limit)
+        result = run(
+            config, dry_run=args.dry_run, limit=args.limit, retry=args.retry_decision
+        )
         print(encode(redact(result)))
         if result["status"] in (
             "collection_incomplete",

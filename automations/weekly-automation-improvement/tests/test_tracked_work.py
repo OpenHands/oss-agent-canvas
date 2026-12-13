@@ -1,147 +1,87 @@
+import copy
+
 import pytest
-
-from budget import RunBudget
-from common import topic_id, write_json
-from test_triage import recurrence, topic
-from test_weekly import inventory, record, SIGNAL
-import tracked_work
-import triage
-import triage_workflow as weekly
+from backlog import TOPIC
+from discovery_contracts import NeedsAttention
+from test_topic_issue import GitHub
+from work_destination import GitHubWorkDestination
 
 
-def work(number, key="known-problem", kind="issue", repository="Example/source"):
+def issue(number, repository="Example/source", **changes):
     return {
-        "url": f"https://github.com/{repository}/{'pull' if kind == 'pull' else 'issues'}/{number}",
-        "repository": repository,
-        "title": "Tracked problem",
-        "body": f"<!-- automation-improvement-topic: {topic_id('shared', key)} -->\nExisting human explanation.",
-        "kind": kind,
-        "state": "OPEN",
-        "createdAt": "2026-10-25T00:00:00Z",
-    }
+        "id": number + 1000,
+        "number": number,
+        "html_url": f"https://github.com/{repository}/issues/{number}",
+        "state": "open",
+        "title": f"Investigation {number}",
+        "body": "Existing investigation",
+        "labels": [],
+    } | changes
 
 
-def test_matching_uses_stable_identity_and_expands_semantic_matches_across_repos():
-    existing = [
-        work(10),
-        work(11, kind="pull", repository="Example/sdk"),
-        work(12, "other"),
+def destination(tmp_path, github, **config):
+    config = {
+        "repository": "Example/source",
+        "project_id": "p",
+        "signal_id": "s",
+    } | config
+    return GitHubWorkDestination(config, tmp_path, tmp_path / "run", request=github)
+
+
+def test_discovery_uses_compact_cards_and_explicit_repository_scope(tmp_path):
+    github = GitHub()
+    github.issues = [
+        issue(1, body="A searchable problem. " * 5000),
+        issue(2, locked=True),
+        issue(3, state="closed"),
+        issue(4, "Example/other"),
+        issue(5, body="<!-- automation-improvement-triage: example -->"),
     ]
-    assert tracked_work.matching(
-        {"id": topic_id("shared", "known-problem")}, existing
-    ) == sorted([existing[0]["url"], existing[1]["url"]])
-    assert tracked_work.matching(
-        {"id": "new-name", "existing_work_urls": [existing[0]["url"]]}, existing
-    ) == sorted([existing[0]["url"], existing[1]["url"]])
+    adapter = destination(tmp_path, github)
+    (item,) = adapter.discover().values()
+    assert len(item["card"]["excerpt"]) == 360
+    assert "body" not in item["target"]
+    assert len(adapter.detail(item["target"], 0)["content"]) == 6000
+    assert not any("Example/other" in arg for call in github.calls for arg in call)
 
 
 @pytest.mark.parametrize(
-    "urls", [["https://github.com/Foreign/repo/issues/1"], [None], "not-a-list"]
+    "changes", [{"state": "closed"}, {"locked": True}, {"id": 1234}]
 )
-def test_triage_rejects_foreign_or_malformed_work_references(urls):
-    rows = [record()]
-    _, references, _ = triage.prepare(rows, [work(10)], [])
-    candidate = recurrence("e1", urls)
-    with pytest.raises(ValueError, match="existing work"):
-        triage.validate(
-            {"topics": [], "recurrences": [candidate], "no_action_reason": ""},
-            rows,
-            references,
-            3,
+def test_recurrence_revalidates_current_identity_and_state(tmp_path, changes):
+    github = GitHub()
+    github.issues = [issue(1)]
+    adapter = destination(tmp_path, github)
+    (item,) = adapter.discover().values()
+    github.issues[0].update(changes)
+    with pytest.raises(NeedsAttention):
+        adapter.publish(
+            "comment:0", {"id": "decision", "targets": [item["target"]]}, {}
         )
+    assert not github.comments
 
 
-def test_new_topic_cannot_use_recurrence_fields():
-    rows = [record()]
-    _, references, _ = triage.prepare(rows, [work(10)], [])
-    candidate = topic("e1") | {"existing_work_urls": [work(10)["url"]]}
-    with pytest.raises(ValueError, match="Invalid topic fields"):
-        triage.validate(
-            {"topics": [candidate], "recurrences": [], "no_action_reason": ""},
-            rows,
-            references,
-            3,
-        )
-
-
-def test_discovery_includes_open_human_work_and_closed_improvements_not_weekly_briefs(
-    monkeypatch,
-):
-    calls = []
-
-    def pages(endpoint):
-        calls.append(endpoint)
-        return (
-            [
-                {
-                    "html_url": "https://github.com/Example/source/issues/1",
-                    "title": "Human issue",
-                    "body": "Problem",
-                    "state": "open",
-                    "created_at": "2026-10-25",
-                },
-                {
-                    "html_url": "https://github.com/Example/source/issues/2",
-                    "title": "Weekly",
-                    "body": "<!-- automation-improvement-triage: week/run -->",
-                    "state": "open",
-                    "created_at": "2026-10-25",
-                },
-                {
-                    "html_url": "https://github.com/Example/source/issues/4",
-                    "title": "Human report quoting a weekly marker",
-                    "body": "Bug in weekly reconciliation:\n`<!-- automation-improvement-triage: week/run -->`",
-                    "state": "open",
-                    "created_at": "2026-10-25",
-                },
-            ]
-            if "state=open" in endpoint
-            else [
-                {
-                    "html_url": "https://github.com/Example/source/pull/3",
-                    "title": "Old repair",
-                    "state": "closed",
-                    "created_at": "2026-10-25",
-                    "pull_request": {},
-                },
-            ]
-        )
-
-    monkeypatch.setattr(weekly, "github_pages", pages)
-    found = weekly.existing_work("Example/source")
-    assert [item["title"] for item in found] == [
-        "Human issue",
-        "Human report quoting a weekly marker",
-        "Old repair",
+def test_isolated_scope_exposes_only_its_managed_topics(tmp_path):
+    github = GitHub()
+    adapter = destination(tmp_path, github, isolated_validation=True)
+    github.issues = [
+        issue(1),
+        issue(
+            2,
+            labels=[TOPIC],
+            body=f"<!-- automation-improvement-backlog: {adapter.scope}/{'a' * 20} -->",
+        ),
     ]
-    assert "labels=automation-improvement" in calls[1]
+    (item,) = adapter.discover().values()
+    assert item["target"]["id"] == 1002
 
 
-def test_discovery_failure_halts_publication(tmp_path, monkeypatch):
-    frame = tmp_path / "inventory.json"
-    write_json(frame, inventory([record()]))
-    monkeypatch.setattr(weekly, "github_auth", lambda _: None)
-    monkeypatch.setattr(weekly, "repository_catalog", lambda _: {"Example/source": {}})
-    monkeypatch.setattr(
-        weekly,
-        "existing_work",
-        lambda _: (_ for _ in ()).throw(RuntimeError("unavailable")),
-    )
-    monkeypatch.setattr(
-        weekly,
-        "triage",
-        lambda *a: pytest.fail("Must not triage without existing-work discovery"),
-    )
-    config = {
-        "repository": "Example/source",
-        "checkout": str(tmp_path),
-        "project_id": "00000000-0000-0000-0000-000000000001",
-        "signal_id": SIGNAL,
-        "input": str(frame),
-    }
-    summary = weekly.run_locked(
-        config, tmp_path, dry_run=False, limit=3, budget=RunBudget({})
-    )
-    assert (
-        summary["status"] == "discovery_incomplete" and summary["pending_events"] == 1
-    )
+def test_work_reference_survives_serialization_without_model_url(tmp_path):
+    github = GitHub()
+    github.issues = [issue(1)]
+    adapter = destination(tmp_path, github)
+    (item,) = adapter.discover().values()
+    target = copy.deepcopy(item["target"])
+    target["url"] = "https://github.com/Other/unapproved/issues/1"
+    with pytest.raises(NeedsAttention, match="outside"):
+        adapter.detail(target, 0)

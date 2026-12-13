@@ -2,12 +2,14 @@ import re
 
 
 def resolve(config):
-    scope = config.get("work_scope", config.get("repair_scope", "any_authorized"))
-    if scope not in ("customer_stack", "any_authorized"):
-        raise ValueError("work_scope must be customer_stack or any_authorized")
+    scope = config.get("work_scope", "customer_stack")
+    if scope != "customer_stack" or "repair_scope" in config:
+        raise ValueError("Use work_scope=customer_stack with explicit repositories")
     repositories = config.get("repositories", {})
     if not isinstance(repositories, dict):
-        raise ValueError("repositories must map repository names to checkouts")
+        raise ValueError(
+            "repositories must map repository names to configuration objects"
+        )
     names = [config["repository"], *repositories]
     if any(
         not isinstance(name, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", name)
@@ -24,6 +26,4 @@ def resolve(config):
 
 
 def permits(policy, repository):
-    return policy["scope"] == "any_authorized" or repository.casefold() in {
-        name.casefold() for name in policy["repositories"]
-    }
+    return repository.casefold() in {name.casefold() for name in policy["repositories"]}

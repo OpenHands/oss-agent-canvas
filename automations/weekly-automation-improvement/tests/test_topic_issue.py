@@ -70,7 +70,12 @@ class GitHub:
                 assert len(payload["body"]) < 65536
                 value = {
                     "id": len(self.comments) + 1,
-                    "html_url": f"https://github.com/{repository}/issues/{number}#issuecomment-{len(self.comments) + 1}",
+                    "html_url": next(
+                        item["html_url"]
+                        for item in self.issues
+                        if item["number"] == number
+                    )
+                    + f"#issuecomment-{len(self.comments) + 1}",
                     "issue_url": issue_url,
                     **payload,
                 }
@@ -95,6 +100,8 @@ class GitHub:
                 payload["labels"] = []
             value = {
                 "number": len(self.issues) + 1,
+                "id": 1000 + len(self.issues) + 1,
+                "url": f"https://api.github.com/repos/{repository}/issues/{len(self.issues) + 1}",
                 "html_url": f"https://github.com/{repository}/issues/{len(self.issues) + 1}",
                 "state": "open",
                 **payload,

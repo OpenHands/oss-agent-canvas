@@ -3,10 +3,9 @@ import hashlib
 import json
 import re
 import subprocess
-from itertools import chain
 
-from common import encode, read_json, replace_json
-from github_io import IMPROVEMENT_LABEL, WORK_URL, command, github_pages, label_names
+from common import encode, read_json, replace_json, timestamp
+from github_io import WORK_URL, command, github_pages, label_names
 
 REJECTED = {400, 401, 403, 404, 410, 422, 429}
 
@@ -74,7 +73,6 @@ def ensure_created(
     payload,
     *,
     discussion=None,
-    legacy_payloads=(),
     request=command,
 ):
     issues = f"repos/{repository}/issues"
@@ -105,21 +103,6 @@ def ensure_created(
             not in ("pending", "rejected", "accepted", "verified")
         ):
             raise ValueError("Invalid GitHub create record")
-    else:
-        for path in chain((payload_file,), legacy_payloads):
-            if not path.is_file():
-                continue
-            previous = read_json(path)
-            if previous["body"].splitlines()[:1] == [marker]:
-                record = identity | {
-                    "status": "pending",
-                    "attempted_at": dt.datetime.fromtimestamp(
-                        path.stat().st_mtime, dt.UTC
-                    ).isoformat(),
-                    "required_labels": previous.get("labels", []),
-                }
-                replace_json(journal, record, durable=True)
-                break
 
     def matches(row):
         lines = (row.get("body") or "").splitlines()
@@ -130,16 +113,16 @@ def ensure_created(
     if record and record["status"] in ("accepted", "verified"):
         identifier = record["resource_id"]
     else:
-        query = "per_page=100"
-        if not discussion:
-            query += "&state=all"
-            if record is None:
-                query += f"&labels={IMPROVEMENT_LABEL}"
-        found = {
-            row[id_field]
-            for row in github_pages(f"{endpoint}?{query}", request)
-            if matches(row)
-        }
+        found = set()
+        if record and record["status"] == "pending":
+            query = "per_page=100" if discussion else "per_page=100&state=all"
+            since = timestamp(record["attempted_at"]) - dt.timedelta(minutes=5)
+            query += "&since=" + since.strftime("%Y-%m-%dT%H:%M:%SZ")
+            found = {
+                row[id_field]
+                for row in github_pages(f"{endpoint}?{query}", request)
+                if matches(row)
+            }
         if len(found) > 1:
             raise ValueError(f"Multiple GitHub objects have the marker {marker}")
         if found:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from common import read_artifact, redact, write_artifact
 from github_io import IMPROVEMENT_LABEL, command, github_pages, label_names
+from public_text import public_reason, safe_brief
 from topic_issue import SECTIONS, TopicIssue, public_issue_errors
 
 TOPIC = "improvement-topic"
@@ -21,7 +22,6 @@ IDENTITY = re.compile(
     r"(?m)^<!-- automation-improvement-backlog: ([a-f0-9]{20})/([a-f0-9]{20}) -->$"
 )
 REFERENCE = re.compile(r"<!-- automation-improvement-input: ([a-f0-9]{64}\.json) -->")
-BRIEF_FIELDS = ("problem", "example", "prevention", "validation")
 
 
 def namespace(config, state_dir):
@@ -48,112 +48,22 @@ def evidence_root(state_dir, repository, topic_id):
     return Path(state_dir) / "issue-evidence" / repository.casefold() / topic_id
 
 
-def issue_guides(source):
-    if not source or not source.get("revision"):
-        return []
-    files = command(
-        ["git", "ls-tree", "-r", "--name-only", source["revision"]],
-        source["checkout"],
-    )
-    guides = {"agents.md", "contributing.md", "readme.md", "issue_template.md"}
-    return [
-        path
-        for path in files.splitlines()
-        if path.casefold().startswith(
-            (".github/issue_template/", "docs/issue_template/")
-        )
-        or path.casefold().removeprefix(".github/").removeprefix("docs/") in guides
-    ]
-
-
-def ensure_labels(repository, *, topics=True):
+def ensure_labels(repository, *, topics=True, request=None):
+    request = request or command
     existing = {
         name.casefold(): name
         for name in label_names(
-            {"labels": github_pages(f"repos/{repository}/labels?per_page=100", command)}
+            {"labels": github_pages(f"repos/{repository}/labels?per_page=100", request)}
         )
     }
     required = {IMPROVEMENT_LABEL: "5319E7"} | (LABELS if topics else {})
     for name, color in required.items():
         if name.casefold() not in existing:
-            command(
+            request(
                 ["gh", "label", "create", name, "--repo", repository, "--color", color]
             )
             existing[name.casefold()] = name
     return existing
-
-
-def safe_brief(topic):
-    brief = topic["brief"]
-    sections = brief.get("submission", [])
-    labels = brief.get("labels", [])
-    if (
-        not isinstance(sections, list)
-        or len(sections) > 10
-        or any(
-            not isinstance(section, dict)
-            or set(section) != {"heading", "text"}
-            or not isinstance(section["heading"], str)
-            or len(section["heading"]) > 100
-            or "\n" in section["heading"]
-            for section in sections
-        )
-        or not isinstance(labels, list)
-        or len(labels) > 8
-        or any(
-            not isinstance(name, str) or not name.strip() or len(name) > 50
-            for name in labels
-        )
-    ):
-        raise ValueError("Invalid repository issue submission details")
-    safe_title(topic["title"])
-    for value in [
-        *(brief[field] for field in BRIEF_FIELDS),
-        *(section[field] for section in sections for field in ("heading", "text")),
-    ]:
-        if not safe_text(value):
-            raise ValueError(
-                "Topic needs plain-language public text without private references"
-            )
-    return brief
-
-
-def safe_text(value):
-    return (
-        isinstance(value, str)
-        and 1 <= len(value.strip()) <= 2000
-        and redact(value) == value
-        and not re.search(
-            r"[<>\\`]|https?://|(?:^|[\s(])/?[\w.-]+/[\w./-]+"
-            r"|(?m:^\s*#)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
-            value,
-            re.I,
-        )
-    )
-
-
-def safe_title(title):
-    if not safe_text(title) or "\n" in title or "\r" in title:
-        raise ValueError(
-            "Topic title needs one line of public text without private references"
-        )
-
-
-def public_reason(reason):
-    if (
-        not reason
-        or len(reason) > 600
-        or redact(reason) != reason
-        or re.search(
-            r"[<>\\`]|https?://|[\w.-]+/[\w./-]+|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
-            reason,
-            re.I,
-        )
-    ):
-        return (
-            "Supporting priority rationale is retained in the private evidence index."
-        )
-    return " ".join(reason.split()).replace("@", "&#64;")
 
 
 def event_markers(topic):
@@ -172,12 +82,13 @@ def block(name, text):
 def input_text(reference):
     return (
         f"<!-- automation-improvement-input: {reference} -->\n"
-        f"Authorized workers can read the private topic index `{reference}` with "
-        "`read_issue_artifact`. Original Signals, traces and preparation records are retained privately."
+        f"Authorized workers can read the private topic index `{reference}`. "
+        "Original source findings and preparation records are retained privately."
     )
 
 
-def publish(config, context, topic, existing, output, known_labels):
+def publish(config, context, topic, existing, output, known_labels, *, request=None):
+    request = request or command
     scope = namespace(config, context["state_dir"])
     repository = existing["repository"] if existing else config["repository"]
     topic_id = identity(existing, scope) if existing else topic["id"]
@@ -188,10 +99,12 @@ def publish(config, context, topic, existing, output, known_labels):
     old_refs = []
     if existing:
         number = int(existing["url"].rsplit("/", 1)[1])
-        issue = TopicIssue(repository, output, {"number": number})
+        issue = TopicIssue(repository, output, {"number": number}, request=request)
         issue.refresh()
         if (
-            issue.value["html_url"].casefold() != existing["url"].casefold()
+            issue.value["state"] != "open"
+            or issue.value.get("locked", False)
+            or issue.value["html_url"].casefold() != existing["url"].casefold()
             or identity({"kind": "issue", "body": issue.value["body"]}, scope)
             != topic_id
         ):
@@ -205,7 +118,7 @@ def publish(config, context, topic, existing, output, known_labels):
         "topic": topic,
         "namespace": scope,
         "repository": repository.casefold(),
-        "inventory_path": context["inventory_path"],
+        "inventory_path": context.get("inventory_path"),
         "records_path": context["records_path"],
         "triage_issue": context["triage_issue"],
         "triage_evidence_dir": context["triage_evidence_dir"],
@@ -229,9 +142,9 @@ def publish(config, context, topic, existing, output, known_labels):
     if reference is None:
         reference = write_artifact(root, "topic-input.json", data)["reference"]
 
-    weekly_url = context["triage_issue"]["url"]
+    weekly_url = (context.get("triage_issue") or {}).get("url")
     evidence = input_text(reference)
-    if repository.casefold() == config["repository"].casefold():
+    if weekly_url and repository.casefold() == config["repository"].casefold():
         evidence += f"\n\n[Weekly discovery summary]({weekly_url})."
     if existing:
         issue.update_block(
@@ -289,6 +202,7 @@ def publish(config, context, topic, existing, output, known_labels):
         topic["title"],
         labels=labels,
         state_dir=Path(context["state_dir"]),
+        request=request,
     )
     if REFERENCE.findall(issue.value["body"]) != [reference]:
         raise ValueError("GitHub did not confirm the topic evidence reference")

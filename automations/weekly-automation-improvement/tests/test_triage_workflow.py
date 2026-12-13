@@ -1,398 +1,390 @@
-import json
+import datetime as dt
 from pathlib import Path
 
 import pytest
-
-import backlog
-import epic
-import topic_issue
-import tracked_work
-import triage
-import triage_agent
-import triage_workflow
-import workflow_runtime
-from common import read_json, replace_json, write_json
+from budget import RunBudget
+from common import replace_json
+from discovery import run_discovery
+from discovery_store import DAY
+from finding_source import LaminarFindingSource
 from test_topic_issue import GitHub
-from test_triage import recurrence, topic
+from test_tracked_work import issue
+from test_triage import disposition, finding, plan, recurrence, topic
 from test_weekly import SIGNAL, inventory, record
+from work_destination import GitHubWorkDestination
+
+NOW = dt.datetime(2026, 12, 13, tzinfo=dt.UTC).timestamp()
 
 
 @pytest.fixture
-def discovery(tmp_path, monkeypatch):
+def discovery(tmp_path):
     github = GitHub()
-    for module in (backlog, topic_issue, epic, tracked_work):
-        monkeypatch.setattr(module, "command", github)
-    monkeypatch.setattr(
-        triage_workflow,
-        "github_pages",
-        lambda endpoint: epic.github_pages(endpoint, github),
-    )
-    monkeypatch.setattr(workflow_runtime, "load_environment", lambda _: None)
-    monkeypatch.setattr(triage_workflow, "github_auth", lambda _: None)
-    monkeypatch.setattr(
-        triage_workflow, "repository_catalog", lambda _: {"Example/source": {}}
-    )
     config = {
         "repository": "Example/source",
-        "checkout": str(tmp_path),
         "project_id": "00000000-0000-0000-0000-000000000001",
         "signal_id": SIGNAL,
+        "laminar_base_url": "https://example.test",
         "input": str(tmp_path / "input.json"),
-        "state_dir": str(tmp_path / "state"),
+        "publication_retry_seconds": 0,
     }
-    replace_json(Path(config["input"]), inventory([record(1)]))
-    ranked = []
+    calls = []
 
-    def rank(args, context, records, schema):
-        ranked.append((args.limit, records))
-        args.budget.record(0.1)
-        matches = [
-            item["url"]
-            for item in context["existing_work"]
-            if backlog.TOPIC in item["labels"]
-        ]
-        plan = {
-            "topics": [] if matches else [topic("e1")],
-            "recurrences": [recurrence("e1", matches)] if matches else [],
-            "no_action_reason": "",
-        }
-        brief, records_path = triage_agent.prepare_brief(args, context, records)
-        return plan, {
-            "measurement": {},
-            "brief_body": brief,
-            "records_path": str(records_path),
-        }
+    def rank(
+        config,
+        credentials,
+        context,
+        findings,
+        work,
+        source,
+        destination,
+        output,
+        schema,
+        budget,
+    ):
+        calls.append(list(findings.values()))
+        budget.record(0.25)
+        return plan(topic(*findings))
 
-    monkeypatch.setattr(triage, "rank", rank)
-    return config, github, ranked
+    def run(
+        rows=(),
+        *,
+        override=None,
+        ranker=rank,
+        now=NOW,
+        frame=None,
+        dry_run=False,
+        limit=1,
+        retry=None,
+    ):
+        output = tmp_path / f"run-{len(list(tmp_path.glob('run-*')))}"
+        output.mkdir()
+        effective = config | (override or {})
+        replace_json(Path(config["input"]), frame or inventory(rows))
+        return run_discovery(
+            effective,
+            tmp_path,
+            output,
+            LaminarFindingSource(effective, {}),
+            GitHubWorkDestination(effective, tmp_path, output, request=github),
+            {},
+            RunBudget(effective),
+            dry_run=dry_run,
+            limit=limit,
+            ranker=ranker,
+            now=now,
+            retry=retry,
+        )
+
+    return github, run, calls
 
 
-def test_discovery_creates_verified_topic_summary_and_epic_and_records_recurrence(
-    discovery,
-    monkeypatch,
-):
-    config, github, ranked = discovery
-    result = triage_workflow.run(config, limit=1)
+def topic_issues(github):
+    return [
+        row
+        for row in github.issues
+        if row["body"].startswith("<!-- automation-improvement-backlog:")
+    ]
+
+
+def test_all_topic_members_settle_with_one_representative_and_replay_is_idle(discovery):
+    github, run, calls = discovery
+    rows = [record(n) for n in range(1, 6)]
+    result = run(rows)
     assert result["status"] == "published"
-    weekly, issue, hub = github.issues
-    assert result["topics"][0]["issue_url"] == issue["html_url"]
-    assert result["epic"]["url"] == hub["html_url"]
-    assert issue["html_url"] in weekly["body"] and issue["html_url"] in hub["body"]
-    assert weekly["html_url"] in issue["body"] and weekly["html_url"] in hub["body"]
-    assert hub["html_url"] in weekly["body"]
-    assert "Repeated supported workflow defect" in issue["body"]
-    assert "priority:P2" in issue["labels"]
-    assert not topic_issue.public_issue_errors(issue["body"])
-    assert len(ranked) == 1 and ranked[0][0] == 1
-    old_ref = backlog.REFERENCE.findall(issue["body"])[0]
-    issue["labels"].remove("priority:P2")
-    issue["labels"].append("priority:P0")
-    issue["body"] += "\n\nHuman note stays."
-    replace_json(Path(config["input"]), inventory([record(1), record(2)]))
-    update = triage_workflow.run(config)
-    assert update["topics"][0]["status"] == "topic_updated"
-    assert len(github.issues) == 4 and len(github.comments) == 1
-    assert github.comments[0]["html_url"] in github.issues[-1]["body"]
-    assert len(ranked) == 2 and "Human note stays." in issue["body"]
-    assert "priority:P0" in issue["labels"] and "priority:P2" not in issue["labels"]
-    new_ref = backlog.REFERENCE.findall(issue["body"])[0]
-    assert old_ref != new_ref
-    state_dir = Path(config["state_dir"])
-    evidence = backlog.evidence_root(
-        state_dir, config["repository"], update["topics"][0]["topic"]["id"]
+    assert result["finding_counts"] == {"handled": 5}
+    assert len(result["topics"][0]["topic"]["representative_event_ids"]) == 1
+    assert len(github.issues) == 3 and len(topic_issues(github)) == 1
+    assert "priority:P2" in topic_issues(github)[0]["labels"]
+    summary, topic_issue, epic = github.issues
+    assert (
+        summary["html_url"] in topic_issue["body"]
+        and summary["html_url"] in epic["body"]
     )
-    pointer = read_json(evidence / new_ref)
-    assert pointer["previous_reference"] == old_ref
-    assert Path(pointer["records_path"]).parent == Path(pointer["triage_evidence_dir"])
-    assert not list(state_dir.rglob("signal-records.json"))
-    assert (evidence / old_ref).is_file()
-    monkeypatch.setattr(
-        triage_workflow,
-        "pin_revisions",
-        lambda _: pytest.fail("No source revisions needed for an idle run"),
-    )
-    assert triage_workflow.run(config)["status"] == "no_unhandled_findings"
-    assert len(github.issues) == 4 and len(github.comments) == 1 and len(ranked) == 2
+    assert "api.github.com" not in topic_issue["body"] + epic["body"]
+    writes = len(github.calls)
+    assert run(rows, now=NOW + 1)["status"] == "no_unhandled_findings"
+    assert len(calls) == 1 and len(github.calls) == writes
 
 
-@pytest.mark.parametrize(
-    "failure,legacy",
-    [
-        ("lose_topic_response", False),
-        ("drop_topic_labels", False),
-        ("lose_topic_response", True),
-    ],
-)
-def test_pending_publication_is_reconciled_without_reranking(
-    discovery, failure, legacy, monkeypatch
-):
-    config, github, ranked = discovery
-    if legacy:
-        rank = triage.rank
+def test_declined_findings_do_not_publish_or_reappear(discovery):
+    github, run, calls = discovery
 
-        def rank_with_legacy_snapshot(args, context, records, schema):
-            decision, evidence = rank(args, context, records, schema)
-            path = args.output.parent / "signal-records.json"
-            write_json(
-                path,
-                [{k: v for k, v in row.items() if k != "event_ref"} for row in records],
-            )
-            return decision, evidence | {"records_path": str(path)}
+    def decline(config, credentials, context, findings, *args):
+        calls.append(list(findings))
+        return plan(dispositions=[disposition(*findings)])
 
-        monkeypatch.setattr(triage, "rank", rank_with_legacy_snapshot)
-    setattr(github, failure, True)
-    result = triage_workflow.run(config)
-    assert result["status"] == "triage_incomplete"
-    assert result["topics"][0]["status"] == "publication_pending"
-    assert result["pending_events"] == 1
-    state_path = Path(config["state_dir"]) / "state.json"
-    state = read_json(state_path)
-    assert not state["events"] and state["pending_publication"]
-    assert len(github.issues) == 3
-    issue = github.issues[1]
-    if legacy:
-        journal = next(
-            path
-            for path in state_path.parent.glob("github-create-*.json")
-            if read_json(path)["status"] == "pending"
+    rows = [record(n) for n in range(1, 6)]
+    assert run(rows, ranker=decline)["status"] == "no_action"
+    assert run(rows, ranker=decline, now=NOW + 8 * DAY)["finding_counts"] == {
+        "declined": 5
+    }
+    assert len(calls) == 1 and not github.issues
+
+
+@pytest.mark.parametrize("condition,expected", [("next_week", 2), ("new_evidence", 1)])
+def test_deferrals_wait_for_condition(discovery, condition, expected):
+    github, run, calls = discovery
+
+    def defer(config, credentials, context, findings, *args):
+        calls.append(list(findings))
+        return plan(
+            dispositions=[
+                disposition(*findings, status="deferred", reconsider=condition)
+            ]
         )
-        journal.unlink()
-    github.hidden_issues.add(issue["number"])
-    monkeypatch.setattr(
-        triage_workflow,
-        "pin_revisions",
-        lambda _: pytest.fail("No source revisions needed to resume publication"),
+
+    rows = [record(1)]
+    assert run(rows, ranker=defer)["finding_counts"] == {"deferred": 1}
+    run(rows, ranker=defer, now=NOW + DAY)
+    run(rows, ranker=defer, now=NOW + 8 * DAY)
+    assert len(calls) == expected
+    run([*rows, record(2)], ranker=defer, now=NOW + 9 * DAY)
+    assert calls[-1] == ["f1", "f2"]
+    assert run(rows, ranker=defer, now=NOW + 55 * DAY)["finding_counts"] == {
+        "expired": 2
+    }
+    assert not github.issues
+
+
+def test_fresh_work_progresses_while_missing_labels_exhaust_retries(discovery):
+    github, run, calls = discovery
+    github.drop_topic_labels = True
+    first = run([record(1)], override={"publication_attempts": 2})
+    decision = first["topics"][0]["topic"]["id"]
+    assert first["topics"][0]["status"] == "pending"
+    github.drop_topic_labels = False
+    second = run(
+        [record(1), record(2)], override={"publication_attempts": 2}, now=NOW + 1
     )
-    if failure == "drop_topic_labels":
-        assert issue["labels"] == []
-        still_pending = triage_workflow.run(config)
-        assert still_pending["status"] == "triage_incomplete"
-        assert len(github.issues) == 3 and len(ranked) == 1
-        issue["labels"] = [
-            "automation-improvement",
-            "improvement-topic",
-            "improvement-ready",
-            "priority:P2",
-        ]
-    else:
-        for _ in range(2):
-            retry = triage_workflow.run(config)
-            assert retry["status"] == "triage_incomplete"
-            assert "outcome is unknown" in retry["topics"][0]["error"]
-            assert retry["pending_events"] == 1
-            assert len(github.issues) == 3 and len(ranked) == 1
-        github.hidden_issues.clear()
-
-    retry = triage_workflow.run(config)
-    assert retry["status"] == "published"
-    assert retry["budget"]["requests"] == 0
-    assert retry["pending_events"] == 0
-    assert len(github.issues) == 3 and len(ranked) == 1
-    assert github.issues[1]["html_url"] in github.issues[0]["body"]
-    assert read_json(state_path)["pending_publication"] == {}
+    assert [row["status"] for row in second["topics"]] == [
+        "needs_attention",
+        "published",
+    ]
+    assert len(calls) == 2 and len(topic_issues(github)) == 2
+    topic_issues(github)[0]["labels"] = topic_issues(github)[1]["labels"][:]
+    repaired = run([record(1), record(2)], retry=decision, now=NOW + 2)
+    assert repaired["status"] == "published"
+    assert repaired["finding_counts"] == {"handled": 2}
+    assert len(calls) == 2 and len(topic_issues(github)) == 2
 
 
-def test_stale_comment_listing_cannot_duplicate_an_accepted_comment(discovery):
-    config, github, ranked = discovery
-    assert triage_workflow.run(config)["status"] == "published"
-    replace_json(Path(config["input"]), inventory([record(1), record(2)]))
-    github.lose_comment_response = True
-    lost = triage_workflow.run(config)
-    assert lost["status"] == "triage_incomplete"
-    assert len(github.comments) == 1
-    github.hide_comments = True
-    for _ in range(2):
-        retry = triage_workflow.run(config)
-        assert retry["status"] == "triage_incomplete"
-        assert "outcome is unknown" in retry["topics"][0]["error"]
-        assert len(github.comments) == 1 and len(ranked) == 2
-    github.hide_comments = False
-    verified = triage_workflow.run(config)
-    assert verified["status"] == "published"
-    assert verified["topics"][0]["comments"][0]["url"] == github.comments[0]["html_url"]
-    assert len(github.comments) == 1
-
-
-@pytest.mark.parametrize("legacy", [False, True])
-def test_an_epic_create_survives_run_output_changes(discovery, legacy):
-    config, github, ranked = discovery
-    github.lose_epic_response = True
-    first = triage_workflow.run(config)
-    assert first["status"] == "triage_incomplete"
-    assert first["epic"]["status"] == "refresh_failed"
-    assert len(github.issues) == 3
-    hub = github.issues[-1]
-    if legacy:
-        journal = next(
-            p
-            for p in Path(config["state_dir"]).glob("github-create-*.json")
-            if read_json(p)["marker"] == hub["body"].splitlines()[0]
-        )
-        journal.unlink()
-    github.hidden_issues.add(hub["number"])
-    for _ in range(2):
-        retry = triage_workflow.run(config)
-        assert retry["status"] == "triage_incomplete"
-        assert "outcome is unknown" in retry["epic"]["error"]
-        assert len(github.issues) == 3 and len(ranked) == 1
-    github.hidden_issues.clear()
-    verified = triage_workflow.run(config)
-    assert verified["status"] == "no_unhandled_findings"
-    assert verified["epic"]["url"] == hub["html_url"]
-
-
-def test_retry_rejects_modified_signal_snapshot(discovery):
-    config, github, ranked = discovery
+def test_lost_create_stays_in_doubt_then_recovers_unlabeled_without_repost(discovery):
+    github, run, calls = discovery
     github.lose_topic_response = True
-    assert triage_workflow.run(config)["status"] == "triage_incomplete"
-    state_path = Path(config["state_dir"]) / "state.json"
-    pending = read_json(state_path)["pending_publication"]
-    records_path = Path(next(iter(pending.values()))["context"]["records_path"])
-    records_path.write_text("[]")
-    before = len(github.calls)
+    github.drop_topic_labels = True
+    failed = run([record(1)])
+    assert failed["topics"][0]["status"] == "pending"
+    row = topic_issues(github)[0]
+    github.hidden_issues.add(row["number"])
+    assert run([record(1)], now=NOW + 1)["topics"][0]["status"] == "pending"
+    assert len(topic_issues(github)) == 1
+    github.hidden_issues.clear()
+    row["labels"] = [
+        "automation-improvement",
+        "improvement-topic",
+        "improvement-ready",
+        "priority:P2",
+    ]
+    assert run([record(1)], now=NOW + 2)["status"] == "published"
+    assert len(topic_issues(github)) == len(calls) == 1
+    assert any("state=all&since=" in " ".join(call) for call in github.calls)
+    assert not any(
+        "state=all&since=" in " ".join(call) and "labels=" in " ".join(call)
+        for call in github.calls
+    )
 
-    retry = triage_workflow.run(config)
 
-    assert retry["status"] == "triage_incomplete"
-    assert retry["publication_error"] == "Private evidence was modified"
-    assert retry["pending_events"] == 1 and len(ranked) == 1
-    assert read_json(state_path)["pending_publication"] == pending
-    assert all("--method" not in call for call in github.calls[before:])
+def test_same_title_creates_distinct_topic_and_explicit_recurrence_preserves_human_edits(
+    discovery,
+):
+    github, run, calls = discovery
+    first = run([record(1)])
+    row = topic_issues(github)[0]
+    assert first["status"] == "published"
+    row["state"] = "closed"
+    second = run([record(1), record(2)], now=NOW + 1)
+    assert second["status"] == "published" and len(topic_issues(github)) == 2
+    latest = topic_issues(github)[1]
+    latest["body"] += "\nHuman note."
+    latest["labels"].remove("priority:P2")
+    latest["labels"].append("priority:P0")
+
+    def recur(config, credentials, context, findings, work, *args):
+        reference = next(
+            ref
+            for ref, item in work.items()
+            if item["target"]["url"] == latest["html_url"]
+        )
+        return plan(recurrences=[recurrence(*findings, work_refs=[reference])])
+
+    result = run([record(3)], ranker=recur, now=NOW + 2)
+    assert result["status"] == "published"
+    assert (
+        len(github.comments) == 1
+        and latest["html_url"] in github.comments[0]["html_url"]
+    )
+    assert "Human note." in latest["body"] and "priority:P0" in latest["labels"]
+    assert len(result["topics"][0]["receipts"]) == 2
 
 
-def test_epic_failure_is_incomplete_and_retries_with_latest_summary(
+def test_partial_recurrence_reconciles_only_missing_effects(discovery):
+    github, run, _ = discovery
+    github.issues = [issue(1), issue(2)]
+
+    def recur(config, credentials, context, findings, work, *args):
+        github.lose_comment_response = True
+        return plan(recurrences=[recurrence(*findings, work_refs=list(work))])
+
+    first = run([record(1)], ranker=recur)
+    assert first["status"] == "triage_incomplete" and len(github.comments) == 1
+    second = run([record(1)], now=NOW + 1)
+    assert second["status"] == "published" and len(github.comments) == 2
+    assert len(second["topics"][0]["receipts"]) == 2
+
+
+def test_summary_failure_does_not_block_topic_and_index_recovers(
     discovery, monkeypatch
 ):
-    config, github, ranked = discovery
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            triage_workflow,
-            "refresh_epic",
-            lambda *args, **kwargs: {"status": "refresh_failed"},
-        )
-        result = triage_workflow.run(config)
-    assert result["status"] == "triage_incomplete"
-    assert result["pending_events"] == 0
-    result = triage_workflow.run(config)
-    weekly, issue, hub = github.issues
-    assert result["status"] == "no_unhandled_findings"
-    assert len(ranked) == 1 and result["epic"]["status"] == "refreshed"
-    assert issue["html_url"] in hub["body"] and weekly["html_url"] in hub["body"]
-    assert hub["html_url"] in weekly["body"]
+    github, run, calls = discovery
+    original = GitHubWorkDestination.summarize
+
+    def fail(*args):
+        raise TimeoutError("Summary unavailable")
+
+    monkeypatch.setattr(GitHubWorkDestination, "summarize", fail)
+    first = run([record(1)])
+    assert (
+        first["topics"][0]["status"] == "published" and len(topic_issues(github)) == 1
+    )
+    assert first["status"] == "triage_incomplete"
+    monkeypatch.setattr(GitHubWorkDestination, "summarize", original)
+    second = run([record(1)], now=NOW + 1)
+    assert second["epic"]["status"] == "refreshed"
+    assert len(calls) == 1 and len(github.issues) == 3
 
 
-def test_preview_with_legacy_settings_preserves_canonical_state(discovery):
-    config, github, ranked = discovery
-    config |= {"isolated_validation": True, "repair_agent_profile": "ignored/legacy"}
-    result = triage_workflow.run(config, dry_run=True, limit=2)
-    assert result["status"] == "preview" and len(result["topics"]) == 1
-    assert result["signal_health"]["status"] == "unknown"
-    assert ranked[0][0] == 2
-    assert not github.issues and not github.comments and not github.labels
-    assert not (Path(config["state_dir"]) / "state.json").exists()
-    assert not (Path(config["state_dir"]) / "signal-history.sqlite3").exists()
+@pytest.mark.parametrize("status", ["FAILED", "COMPLETED", "PROCESSING"])
+def test_failed_or_newer_reanalysis_prevents_stale_publication_and_replay(
+    discovery, status
+):
+    github, run, calls = discovery
+    github.drop_topic_labels = True
+    old = record(1)
+    assert run([old])["topics"][0]["status"] == "pending"
+    frame = inventory([])
+    frame["latest_runs"] = [
+        old["run"]
+        | {"status": status, "event_id": None, "updated_at": "2026-12-01T00:00:00Z"}
+    ]
+    second = run(frame=frame, now=NOW + 1)
+    assert second["topics"][0]["status"] == "needs_attention"
+    assert run([old], now=NOW + 2)["finding_counts"] == {"superseded": 1}
+    assert len(calls) == 1
 
 
-@pytest.mark.parametrize("dry_run", [True, False])
+def test_tied_progress_does_not_supersede_completed_finding(discovery):
+    github, run, _ = discovery
+    row = record(1)
+    frame = inventory([row])
+    frame["latest_runs"].insert(
+        0, row["run"] | {"status": "PROCESSING", "event_id": None}
+    )
+    assert run(frame=frame)["finding_counts"] == {"handled": 1}
+
+
+def test_dry_run_changes_no_canonical_state_and_honors_batch_and_representative_limits(
+    discovery,
+):
+    github, run, calls = discovery
+    rows = [record(n) for n in range(1, 5)]
+    preview = run(rows, override={"finding_batch_size": 2}, dry_run=True, limit=2)
+    assert preview["status"] == "preview"
+    assert len(preview["topics"][0]["finding_ids"]) == 2
+    assert not github.issues
+    root = Path(preview["output"]).parent
+    assert not list(root.glob("*.sqlite3"))
+    assert run(rows)["finding_counts"] == {"handled": 4}
+
+
 @pytest.mark.parametrize(
-    "statuses,health",
+    "statuses,expected",
     [
-        ({}, "no_activity"),
-        ({"COMPLETED": 3}, "healthy"),
-        ({"FAILED": 287}, "incomplete"),
-        ({"PROCESSING": 1}, "incomplete"),
+        ({}, "no_unhandled_findings"),
+        ({"FAILED": 2}, "collection_incomplete"),
+        ({"PENDING": 1, "COMPLETED": 1}, "no_unhandled_findings"),
     ],
 )
-def test_signal_health_controls_cli_result(
-    discovery,
-    dry_run,
-    statuses,
-    health,
-    monkeypatch,
-    capsys,
+def test_signal_health_without_findings_never_lists_github(
+    discovery, statuses, expected
 ):
-    config, _, ranked = discovery
-    input_path = Path(config["input"])
-    window = {"since": "2026-11-24T00:00:00Z", "until": "2026-12-01T00:00:00Z"}
-    run_summary = {"attempts": sum(statuses.values()), "statuses": statuses}
-    replace_json(
-        input_path,
-        inventory([]) | {"signal_run_summary": run_summary, "window": window},
-    )
-    config_path = input_path.with_name("config.json")
-    write_json(config_path, config)
-    args = ["triage_workflow", "--config", str(config_path)]
-    if dry_run:
-        args.append("--dry-run")
-    callbacks = []
-    monkeypatch.setattr("sys.argv", args)
-    monkeypatch.setattr(workflow_runtime, "callback", callbacks.append)
-
-    if health == "incomplete":
-        with pytest.raises(ValueError, match="Discovery incomplete"):
-            workflow_runtime.main(triage_workflow.run)
-        assert callbacks == ["FAILED"]
-        expected = "collection_incomplete"
-    else:
-        workflow_runtime.main(triage_workflow.run)
-        assert callbacks == ["COMPLETED"]
-        expected = "preview" if dry_run else "no_unhandled_findings"
-    report = json.loads(capsys.readouterr().out)
-    assert report["status"] == expected and not ranked
-    assert report["signal_health"] == {
-        "status": health,
-        "window": window,
-        **run_summary,
+    github, run, calls = discovery
+    frame = inventory([])
+    frame["signal_run_summary"] = {
+        "attempts": sum(statuses.values()),
+        "statuses": statuses,
     }
+    assert run(frame=frame)["status"] == expected
+    assert not github.calls and not calls
 
 
-def test_partial_signal_failure_keeps_verified_findings_publishable(discovery):
-    config, github, _ = discovery
-    statuses = {"COMPLETED": 1, "FAILED": 2, "PENDING": 3}
-    replace_json(
-        Path(config["input"]),
-        inventory([record(1)])
-        | {"signal_run_summary": {"attempts": 6, "statuses": statuses}},
+def test_source_and_destination_can_be_replaced_without_laminar_or_github(tmp_path):
+    class Source:
+        key = "test-source"
+
+        def collect(self):
+            return {"findings": [finding("opaque")], "health": {"status": "healthy"}}
+
+        def current(self, findings, state_dir, *, dry_run):
+            return {row["id"] for row in findings}
+
+        def in_batch(self, finding):
+            return True
+
+    class Destination:
+        key = "test-destination"
+
+        def discover(self):
+            return {}
+
+        def effects(self, decision):
+            return ["record"]
+
+        def publish(self, effect, decision, context):
+            return {"destination_receipt": decision["id"]}
+
+        def summarize(self, batch, decisions, checkpoint):
+            return {"batch_receipt": batch["id"]}
+
+        def refresh_index(self, recent, latest):
+            return {"status": "refreshed"}
+
+    run = tmp_path / "opaque-run"
+    run.mkdir()
+    report = run_discovery(
+        {},
+        tmp_path,
+        run,
+        Source(),
+        Destination(),
+        {},
+        RunBudget({}),
+        ranker=lambda *args: plan(topic("f1")),
+        now=NOW,
     )
-    report = triage_workflow.run(config)
     assert report["status"] == "published"
-    assert report["topics"][0]["issue_url"] == github.issues[1]["html_url"]
-    assert report["signal_health"]["status"] == "degraded"
-    assert report["signal_health"]["statuses"] == statuses
+    assert report["finding_counts"] == {"handled": 1}
+    assert report["topics"][0]["receipts"]["record"]["destination_receipt"]
 
 
-def test_epic_includes_confirmed_issue_when_the_list_lags(discovery, monkeypatch):
-    config, github, _ = discovery
-    pages = epic.github_pages
-
-    def stale(endpoint, *args):
-        rows = pages(endpoint, *args)
-        if "state=open" in endpoint:
-            return [row for row in rows if backlog.TOPIC not in row["labels"]]
-        return rows
-
-    monkeypatch.setattr(epic, "github_pages", stale)
-    report = triage_workflow.run(config)
-    assert report["status"] == "published"
-    assert report["epic"]["open_issues"] == 1
-    assert github.issues[1]["html_url"] in github.issues[2]["body"]
-
-
-def test_epic_uses_current_issue_state_over_the_list(discovery, monkeypatch):
-    config, github, _ = discovery
-    result = triage_workflow.run(config)
-    assert result["epic"]["open_issues"] == 1
-    _, issue, hub = github.issues
-    stale = issue | {"state": "open"}
-    issue["state"] = "closed"
-    pages = epic.github_pages
-
-    def listings(endpoint, *args):
-        rows = pages(endpoint, *args)
-        return [*rows, stale] if "state=open" in endpoint else rows
-
-    monkeypatch.setattr(epic, "github_pages", listings)
-    replay = triage_workflow.run(config)
-    assert replay["status"] == "no_unhandled_findings"
-    assert replay["epic"]["open_issues"] == 0
-    assert issue["html_url"] not in hub["body"]
+def test_corrupt_saved_evidence_prevents_further_publication(discovery):
+    github, run, calls = discovery
+    github.drop_topic_labels = True
+    failed = run([record(1)])
+    output = Path(failed["output"])
+    for artifact in (output.parent / "discovery-evidence").glob("*.json"):
+        artifact.write_text("changed")
+    before = len(topic_issues(github))
+    retry = run([record(1)], now=NOW + 1)
+    assert retry["topics"][0]["status"] == "needs_attention"
+    assert "evidence" in retry["topics"][0]["error"]
+    assert len(calls) == 1 and len(topic_issues(github)) == before

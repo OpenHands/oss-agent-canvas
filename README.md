@@ -4,8 +4,8 @@ The repo contains the automations of the oss-agent-canvas.
 
 See https://oss-agent-canvas.ngrok.dev
 
-See [how the self-improving automation works](automations/weekly-automation-improvement/HOW_IT_WORKS.md)
-for the Flow-1, triage, repair and independent-review workflow.
+See [how automation improvement discovery works](automations/weekly-automation-improvement/HOW_IT_WORKS.md)
+for Flow-1 findings, topic prioritization, and verified GitHub publication.
 
 ## Layout
 
