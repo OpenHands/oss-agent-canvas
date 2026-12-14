@@ -2,10 +2,13 @@
 
 Use standard `gh` commands. File issues in `repository` and look for existing
 issues and pull requests in `repositories`. Skim titles, states, and labels
-first. Read full bodies and recent comments only for the closest candidates,
-and search older comments for finding markers when needed. Before commenting,
-confirm the issue or pull request is open and unlocked. Keep its existing body
-and labels intact. Follow repository issue templates and contributor guidance.
+first. Read full bodies and recent comments only for the closest candidates.
+Before proposing a write, search the eligible repositories for the representative
+finding IDs in issue bodies or comments. Verify exact matches in the issue or
+thread. Treat a finding already marked on matching work as recorded. Ignore
+clearly marked QA or test fixtures in normal runs. Before commenting, confirm
+the issue or pull request is open and unlocked. Keep its existing body and
+labels intact. Follow repository issue templates and contributor guidance.
 Before filing, check the destination's newest issues directly and reuse that
 listing across topics. Use judgment when there is no template.
 
