@@ -100,17 +100,20 @@ def test_terminal_only_inherits_approved_credentials(tmp_path, monkeypatch):
 def test_scope_and_configuration_are_injected(tmp_path):
     config = config_for(tmp_path)
     source = LaminarFindingSource(config, {})
-    first = settings_for(config, source, False, 2, None)
-    second = settings_for(copy.deepcopy(config), source, False, 2, None)
+    first = settings_for(config, source, False, 2)
+    second = settings_for(copy.deepcopy(config), source, False, 2)
     assert first["scope"] == second["scope"]
     assert first["repositories"] == ["Example/backlog", "Example/other"]
     assert first["finding_batch_size"] == 5
     assert first["max_representatives_per_topic"] == 2
     assert source.options.lookback_days == 14
     isolated = settings_for(
-        config | {"ledger_namespace": "validation"}, source, False, 2, None
+        config | {"summary_namespace": "validation"}, source, False, 2
     )
     assert isolated["scope"] != first["scope"]
+    assert isolated == settings_for(
+        config | {"ledger_namespace": "validation"}, source, False, 2
+    )
 
 
 def test_saved_openhands_profile_is_still_supported(monkeypatch):

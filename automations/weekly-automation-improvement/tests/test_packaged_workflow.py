@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shlex
@@ -16,7 +17,7 @@ TOKEN = "ghs_discovery_test_installation"
 MODEL_KEY = "test-provider-token"
 LAMINAR_KEY = "test-laminar-token"
 ISSUE = "repos/Example/source/issues"
-MARKER = "<!-- automation-improvement-operation: qa-operation -->"
+REPO_URL = "https://github.com/Example/source"
 
 GH_FIXTURE = """
 import json
@@ -35,32 +36,36 @@ assert args[0] == "api"
 method = args[args.index("--method") + 1] if "--method" in args else "GET"
 endpoint = next(value for value in args if value.startswith("repos/"))
 state["requests"].append([method, endpoint])
+target = endpoint.split("?", 1)[0]
 payload = (
     json.loads(Path(args[args.index("--input") + 1]).read_text())
     if "--input" in args else None
 )
-response = None
+assert method == "GET" or (method == "POST" and not state["preview"])
 status = 0
 if endpoint.startswith("repos/Outside/"):
     print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr)
     status = 1
-elif method == "POST":
-    assert not state["preview"]
-    assert state["ledger"]["status"] == "attempting"
-    response = payload | {"html_url": "https://github.com/Example/source/issues/2"}
-    state["topics"].append(response)
-    if state["lose_response"]:
-        state["lose_response"] = False
-        print("HTTP 503", file=sys.stderr)
-        status = 1
-elif method == "PATCH":
-    assert not state["preview"]
-    state["ledger"] = json.loads(payload["body"])
-    response = state["ledger"]
-elif "/issues?since=" in endpoint:
-    response = state["topics"]
+elif target == ISSUE:
+    if method == "POST":
+        number = len(state["issues"]) + 1
+        response = payload | {"html_url": f"{REPO_URL}/issues/{number}"}
+        state["issues"].append(response)
+    else:
+        response = state["issues"]
+elif target == ISSUE + "/1/comments":
+    if method == "POST":
+        response = payload | {"html_url": f"{REPO_URL}/pull/1#issuecomment-1"}
+        state["comments"].append(response)
+    else:
+        response = state["comments"]
 else:
-    response = state["ledger"]
+    assert method == "GET" and target.startswith(ISSUE + "/")
+    response = state["issues"][int(target.rsplit("/", 1)[-1]) - 1]
+if method == "POST" and status == 0 and state["lose_response"]:
+    state["lose_response"] = False
+    print("HTTP 503", file=sys.stderr)
+    status = 1
 store.write_text(json.dumps(state))
 if status == 0:
     print(json.dumps(response))
@@ -211,7 +216,10 @@ def packaged(tmp_path):
     scratch.mkdir()
     gh = bin_dir / "gh"
     state_path = tmp_path / "github.json"
-    gh.write_text(f"#!{sys.executable}\nSTATE_PATH={str(state_path)!r}\n" + GH_FIXTURE)
+    gh.write_text(
+        f"#!{sys.executable}\nSTATE_PATH={str(state_path)!r}\n"
+        f"ISSUE={ISSUE!r}\nREPO_URL={REPO_URL!r}\n" + GH_FIXTURE
+    )
     gh.chmod(0o700)
     env = os.environ | {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -295,24 +303,45 @@ def finish(expected, status):
     )
 
 
-def test_standard_terminal_reads_writes_and_recovers_on_a_fresh_worker(packaged):
+@pytest.mark.parametrize("existing_pr", [False, True], ids=["new-issue", "pr-comment"])
+def test_standard_terminal_publishes_and_recognizes_evidence(packaged, existing_pr):
     server, run, state_path = packaged
+    title = "Use the current head's check result in PR summaries"
+    topic_url = f"{REPO_URL}/pull/1" if existing_pr else f"{REPO_URL}/issues/1"
+    issue = {"title": title, "html_url": topic_url, "body": "The head can change."}
+    finding_id = hashlib.sha256(server.rows[0]["event"]["id"].encode()).hexdigest()
+    marker = f"<!-- automation-improvement-finding: {finding_id} -->"
+    comments = ISSUE + "/1/comments"
+    target = comments if existing_pr else ISSUE
+    recent = f"{ISSUE}?state=all&sort=created&direction=desc"
+    lookup = comments if existing_pr else recent
+    outcome = f"{topic_url}#issuecomment-1" if existing_pr else topic_url
+    section = "Added evidence" if existing_pr else "Filed"
+    evidence = f"The summary reused an old check result after a new push.\n\n{marker}"
+    publication = (
+        {"body": evidence} if existing_pr else {"title": title, "body": evidence}
+    )
+    summary = {
+        "title": "Automation improvement discovery",
+        "body": f"## {section}\n\n- {outcome} — Check results can be stale after a push.",
+    }
     state_path.write_text(
         json.dumps(
             {
                 "token": TOKEN,
                 "preview": False,
-                "ledger": {"status": "ready"},
-                "topics": [],
+                "issues": [issue] if existing_pr else [],
+                "comments": [],
                 "requests": [],
                 "lose_response": True,
             }
         )
     )
     server.steps = [
-        terminal("Run settings", f"gh api {ISSUE}/1"),
+        terminal("Run settings", f"gh api {shlex.quote(recent)}"),
+        *([terminal(title, f"gh api {comments}")] if existing_pr else []),
         (
-            "ready",
+            "read_evidence",
             "read_evidence",
             {
                 "section": "current",
@@ -322,48 +351,45 @@ def test_standard_terminal_reads_writes_and_recovers_on_a_fresh_worker(packaged)
                 "field": "",
             },
         ),
+        terminal("current", send_json("POST", target, publication)),
+        terminal("HTTP 503", f"gh api {shlex.quote(lookup)}"),
+        terminal(finding_id, send_json("POST", ISSUE, summary)),
         terminal(
-            "current",
-            send_json(
-                "PATCH", ISSUE + "/1", {"body": json.dumps({"status": "attempting"})}
-            ),
+            "Automation improvement discovery",
+            "gh api --method POST repos/Outside/unapproved/issues",
         ),
-        terminal(
-            "attempting",
-            send_json(
-                "POST",
-                ISSUE,
-                {"title": "Confirm the required check result", "body": MARKER},
-            ),
-        ),
-        finish("HTTP 503", "partial"),
+        finish("Resource not accessible", "completed"),
     ]
-    first = run(
-        "--since", "2026-10-20T00:00:00Z", "--until", "2026-10-25T00:00:00Z", expected=1
-    )
-    assert first["status"] == "partial"
+    first = run("--since", "2026-10-20T00:00:00Z", "--until", "2026-10-25T00:00:00Z")
+    assert first["status"] == "completed"
     assert any(
         "2026-10-20 00:00:00" in sql and "2026-10-25 00:00:00" in sql
         for sql in server.queries
     )
-    assert json.loads(state_path.read_text())["ledger"]["status"] == "attempting"
+    state = json.loads(state_path.read_text())
+    assert state["issues"][-1]["body"] == summary["body"]
+    assert [endpoint for method, endpoint in state["requests"] if method == "POST"] == [
+        target,
+        ISSUE,
+        "repos/Outside/unapproved/issues",
+    ]
+    posts = state["comments"] if existing_pr else state["issues"][:1]
+    assert len(posts) == 1 and marker in posts[0]["body"]
+
     server.steps = [
-        terminal("Run settings", f"gh api {ISSUE}/1"),
-        terminal("attempting", f"gh api '{ISSUE}?since=2026-10-20T00:00:00Z'"),
-        terminal(
-            "qa-operation",
-            send_json(
-                "PATCH", ISSUE + "/1", {"body": json.dumps({"status": "verified"})}
-            ),
-        ),
-        terminal("verified", "gh api --method POST repos/Outside/unapproved/issues"),
-        finish("Resource not accessible", "completed"),
+        terminal("Run settings", f"gh api {shlex.quote(recent)}"),
+        *([terminal(title, f"gh api {comments}")] if existing_pr else []),
+        finish(finding_id, "completed"),
     ]
     second = run()
-    state = json.loads(state_path.read_text())
-    assert second["status"] == "completed" and state["ledger"]["status"] == "verified"
-    assert len(state["topics"]) == 1
-    assert state["requests"].count(["POST", ISSUE]) == 1
+    assert second["status"] == "completed"
+    new_requests = json.loads(state_path.read_text())["requests"][
+        len(state["requests"]) :
+    ]
+    assert new_requests == [
+        ["GET", recent],
+        *([["GET", comments]] if existing_pr else []),
+    ]
 
 
 def test_frozen_inventory_uses_only_read_credentials(packaged):
@@ -375,8 +401,8 @@ def test_frozen_inventory_uses_only_read_credentials(packaged):
             {
                 "token": "fixture-read-only",
                 "preview": True,
-                "ledger": {"status": "ready"},
-                "topics": [],
+                "issues": [{"title": "Existing work", "body": "A PR check issue."}],
+                "comments": [],
                 "requests": [],
                 "lose_response": False,
             }
@@ -384,7 +410,7 @@ def test_frozen_inventory_uses_only_read_credentials(packaged):
     )
     server.steps = [
         terminal("preview", f"gh api {ISSUE}/1"),
-        finish("ready", "completed"),
+        finish("Existing work", "completed"),
     ]
     report = run(
         "--input",

@@ -21,8 +21,6 @@
   "work_scope": "customer_stack",
   "finding_batch_size": 60,
   "population_limit": 10000,
-  "publication_attempts": 3,
   "lookback_days": 7,
-  "ledger_history_days": 90,
   "maintain_epic": true
 }

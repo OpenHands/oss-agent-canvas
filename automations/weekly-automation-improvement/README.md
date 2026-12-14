@@ -33,7 +33,6 @@ Laminar and model credentials for evidence and inference separately.
 .venv/bin/python triage_workflow.py --config /private/config.json --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z
 .venv/bin/python triage_workflow.py --config /private/config.json --dry-run --limit 2
 .venv/bin/python triage_workflow.py --config /private/config.json --input /private/inventory.json
-.venv/bin/python triage_workflow.py --config /private/config.json --retry-decision OPERATION_ID
 ```
 
 - `lookback_days` defaults to seven. Config or CLI `since` and `until` select
@@ -43,23 +42,20 @@ Laminar and model credentials for evidence and inference separately.
 - Frozen inventories run as previews. Use live collection for publication so
   the agent can check whether findings are still current. Previews use public
   read endpoints or the optional read-only `GH_READ_TOKEN` for private repos.
-- `isolated_validation=true` and a dedicated `ledger_namespace` give testing
-  its own GitHub history. Use a test repository and a token scoped to it.
-- `publication_attempts` and `ledger_history_days` control recovery and the
-  ledger lookback. `maintain_epic` controls the optional open-work index.
+- `isolated_validation=true` and a dedicated `summary_namespace` give testing
+  its own GitHub summary and match only test work marked for that scope. Use a
+  test repository and a token scoped to it.
+- `maintain_epic` controls the optional open-work index.
 
-## Durable state and recovery
+## Existing work and the weekly summary
 
-The weekly GitHub summary is the ledger. It records planned operations,
-confirmed receipts, and dispositions for findings that have no issue of their
-own. Topics and recurrence comments carry stable markers. The agent checks
-those markers after an uncertain write before deciding how to proceed. It can
-recover from a fresh workspace using GitHub and Laminar. Raw evidence stays in
-Laminar. The run workspace and prepared finding file are temporary.
+The agent checks GitHub issues, PRs, and comments for work that already covers
+each topic. Automation-created issues and comments include opaque finding IDs
+for exact matches. After an uncertain response, the agent checks recent issues
+or comments directly and reports any outcome it still cannot verify.
 
-Schedule one publisher per ledger scope. For an older installation, reconcile
-its pending plans first and keep the original private state available if you
-need its history. Existing GitHub work and finding markers remain available
-to the new agent when it checks for previous work.
+The weekly GitHub summary reports what was filed, where evidence was added,
+and what was deferred. Raw evidence stays in Laminar. The run workspace and
+prepared finding file are temporary.
 
 [Workflow design](HOW_IT_WORKS.md)

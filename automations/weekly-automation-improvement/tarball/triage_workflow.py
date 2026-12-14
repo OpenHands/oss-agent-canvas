@@ -30,7 +30,7 @@ FINISH_SCHEMA = {
 }
 
 
-def settings_for(config, source, dry_run, limit, retry):
+def settings_for(config, source, dry_run, limit):
     repository = config["repository"]
     repositories = config.get("repositories", {})
     if not isinstance(repositories, (dict, list)):
@@ -45,10 +45,6 @@ def settings_for(config, source, dry_run, limit, retry):
         raise ValueError("Use explicit repositories with customer_stack scope")
     if type(limit) is not int or not 1 <= limit <= 3:
         raise ValueError("Choose one to three representatives per topic")
-    if retry and (dry_run or not re.fullmatch(r"[a-f0-9]{16,64}", retry)):
-        raise ValueError(
-            "Use a ledger operation ID and publication mode to request a retry"
-        )
     if profile := config.get("triage_agent_profile"):
         if not isinstance(profile, str) or not re.fullmatch(r"[\w.-]+", profile):
             raise ValueError("Use a saved OpenHands agent profile name")
@@ -56,8 +52,6 @@ def settings_for(config, source, dry_run, limit, retry):
         ("lookback_days", 7, 30),
         ("population_limit", 10_000, 10_000),
         ("finding_batch_size", 60, 200),
-        ("publication_attempts", 3, 8),
-        ("ledger_history_days", 90, 365),
     ):
         value = config.get(option, default)
         if type(value) is not int or not 1 <= value <= upper:
@@ -65,42 +59,35 @@ def settings_for(config, source, dry_run, limit, retry):
     for option in ("isolated_validation", "maintain_epic"):
         if option in config and type(config[option]) is not bool:
             raise ValueError(f"{option} must be a boolean")
-    ledger_namespace = config.get(
-        "ledger_namespace",
-        "validation" if config.get("isolated_validation") else "default",
+    default_namespace = "validation" if config.get("isolated_validation") else "default"
+    namespace = config.get(
+        "summary_namespace", config.get("ledger_namespace", default_namespace)
     )
-    if not isinstance(ledger_namespace, str) or not re.fullmatch(
-        r"[\w.-]{1,60}", ledger_namespace
-    ):
-        raise ValueError("Invalid ledger_namespace")
+    if not isinstance(namespace, str) or not re.fullmatch(r"[\w.-]{1,60}", namespace):
+        raise ValueError("Invalid summary_namespace")
     scope = hashlib.sha256(
-        encode([source.key, repository.casefold(), ledger_namespace]).encode()
+        encode([source.key, repository.casefold(), namespace]).encode()
     ).hexdigest()[:20]
-    now = dt.datetime.now(dt.UTC)
-    year, week, _ = now.isocalendar()
+    year, week, _ = dt.datetime.now(dt.UTC).isocalendar()
     return {
         "repository": repository,
         "repositories": list(dict.fromkeys(names)),
         "scope": scope,
         "week": f"{year}-W{week:02d}",
-        "started_at": now.isoformat(),
         "max_representatives_per_topic": limit,
         "finding_batch_size": config.get("finding_batch_size", 60),
-        "publication_attempts": config.get("publication_attempts", 3),
-        "ledger_history_days": config.get("ledger_history_days", 90),
         "maintain_epic": config.get("maintain_epic", True),
         "isolated_validation": config.get("isolated_validation", False),
         "preview": dry_run,
-        "retry_operation": retry,
     }
 
 
-def run(config, *, dry_run=False, limit=3, retry=None):
+def run(config, *, dry_run=False, limit=3):
     preview = dry_run or bool(config.get("input"))
     budget = RunBudget(config)
     credentials = load_credentials(config)
     source = LaminarFindingSource(config, credentials)
-    settings = settings_for(config, source, preview, limit, retry)
+    settings = settings_for(config, source, preview, limit)
     evidence = source.collect()
     if evidence["health"]["status"] == "incomplete":
         return {
@@ -245,18 +232,13 @@ def main():
     parser.add_argument("--since", help="Override the start of the analysis window")
     parser.add_argument("--until", help="Override the end of the analysis window")
     parser.add_argument("--limit", type=int, choices=(1, 2, 3), default=3)
-    parser.add_argument(
-        "--retry-decision", help="Reconcile a specific operation in the GitHub ledger"
-    )
     args = parser.parse_args()
     try:
         config = read_json(args.config)
         for option in ("input", "since", "until"):
             if value := getattr(args, option):
                 config[option] = str(value)
-        result = run(
-            config, dry_run=args.dry_run, limit=args.limit, retry=args.retry_decision
-        )
+        result = run(config, dry_run=args.dry_run, limit=args.limit)
         print(encode(result))
     except Exception as error:
         print(redact(str(error))[:600], file=sys.stderr)
