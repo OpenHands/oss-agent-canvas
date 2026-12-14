@@ -1,10 +1,23 @@
 import copy
 import json
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from events import collect_events
-from test_support import SIGNAL, arguments, frozen
+
+PROJECT = str(uuid.UUID(int=1))
+SIGNAL = str(uuid.UUID(int=10))
+
+
+def signal_definition():
+    return {
+        "id": SIGNAL,
+        "projectId": PROJECT,
+        "model": "flow-1",
+        "llmProfileId": str(uuid.UUID(int=13)),
+        "version": 1,
+    }
 
 
 def record(number=1, automation=1, conversation=None):
@@ -38,7 +51,6 @@ def record(number=1, automation=1, conversation=None):
         "status": "COMPLETED",
         "updated_at": "2026-10-22T00:00:00Z",
         "input_tokens": 100,
-        "cache_read_tokens": 0,
         "output_tokens": 20,
         "event_id": event["id"],
         "trace_id": event["trace_id"],
@@ -48,20 +60,21 @@ def record(number=1, automation=1, conversation=None):
         "event": event,
         "owner": owner,
         "run": run,
-        "definition": frozen()["flow1_signal"],
+        "definition": signal_definition(),
     }
 
 
 def inventory(records):
-    value = frozen()
-    value.update(
-        events=copy.deepcopy(records),
-        latest_runs=[item["run"] for item in records],
-        signal_run_summary={"attempts": len(records)},
-        collection_errors=[],
-    )
-    value["selection"]["selected_event_ids"] = [item["event"]["id"] for item in records]
-    return value
+    return {
+        "flow1_signal": signal_definition(),
+        "events": copy.deepcopy(records),
+        "latest_runs": [item["run"] for item in records],
+        "signal_run_summary": {
+            "attempts": len(records),
+            "statuses": {"COMPLETED": len(records)},
+        },
+        "collection_errors": [],
+    }
 
 
 @pytest.mark.parametrize(
@@ -71,7 +84,7 @@ def inventory(records):
 def test_configure_signal_rate_only_and_idempotency(previous, rate, patch_count):
     from configure_signal import configure_rate
 
-    definition = frozen()["flow1_signal"] | {"sampleRate": previous, "disabled": False}
+    definition = signal_definition() | {"sampleRate": previous, "disabled": False}
 
     class Client:
         base = "https://example.test"
@@ -100,7 +113,7 @@ def test_configure_signal_rejects_invalid_percentage_without_network():
             configure_rate(None, "", SIGNAL, rate)
 
 
-def test_summary_collection_covers_all_events_without_loading_trajectories(tmp_path):
+def test_summary_collection_covers_all_events_without_loading_trajectories():
     records = [record(1), record(2), record(3, automation=2), record(4)]
     frame = inventory(records)
     frame["flow1_signal"].update(
@@ -118,31 +131,33 @@ def test_summary_collection_covers_all_events_without_loading_trajectories(tmp_p
     ]
 
     class Client:
-        args = arguments(tmp_path, signal_id=frame["flow1_signal"]["id"], limit=1)
+        args = SimpleNamespace(
+            project_id=PROJECT,
+            signal_id=SIGNAL,
+            since="2026-10-10T00:00:00Z",
+            until="2026-10-17T00:00:00Z",
+            population_limit=100,
+        )
         base = "https://example.test"
-        measurements = []
 
         def request(self, url):
             if url.endswith("/versions"):
                 return {"versions": history}
-            return (
-                frame["flow1_signal"] if "/signals/" in url else frame["flow1_profile"]
-            )
+            assert url == f"{self.base}/v1/signals/{SIGNAL}"
+            return frame["flow1_signal"]
 
         def query(self, sql):
             if "FROM signal_runs" in sql:
                 return [item["run"] for item in records]
             if "FROM signal_events" in sql:
                 return [item["event"] for item in records]
-            return [item["owner"] for item in records]
-
-        def load_sample(self, sample):
-            pytest.fail("Inventory must not hydrate trajectories")
+            if "FROM spans" in sql and "name='automation.conversation'" in sql:
+                return [item["owner"] for item in records]
+            pytest.fail(f"Unexpected collection query: {sql}")
 
     result = collect_events(Client())
     assert len(result["events"]) == 4
-    assert result["selection"]["method"] == "all_persisted_findings"
-    assert result["selection"]["sample_size"] == 4
+    assert result["signal_run_summary"] == {"attempts": 4, "statuses": {"COMPLETED": 4}}
     assert not result["collection_errors"]
     assert set(result["flow1_definitions"]) == {"1", "2"}
     assert all(item["definition"]["version"] == 1 for item in result["events"])

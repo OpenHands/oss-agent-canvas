@@ -1,13 +1,10 @@
 import datetime as dt
-import hashlib
-import json
 import uuid
 from collections import Counter
-from pathlib import Path
 
 from attribution import ownership
-from common import encode, timestamp
-from flow1 import definition_key, estimated_cost, signal_definition
+from common import timestamp
+from flow1 import definition_key, signal_definition
 from laminar import META, SESSION, object_value
 from signal_runs import latest_events
 
@@ -69,7 +66,7 @@ def collect_events(client):
     )
     rows = client.query(
         "SELECT signal_id,signal_version,run_id,trace_id,status,event_id,updated_at,"
-        "input_tokens,cache_read_tokens,output_tokens FROM signal_runs "
+        "input_tokens,output_tokens FROM signal_runs "
         f"WHERE {scope} ORDER BY updated_at,run_id LIMIT {args.population_limit + 1}"
     )
     if len(rows) > args.population_limit:
@@ -104,52 +101,14 @@ def collect_events(client):
         and run.get("event_id")
         and latest[run["trace_id"]] == run["event_id"]
     }
-    selected = sorted(candidates)
-    pricing = json.loads(Path(__file__).with_name("flow1-pricing.json").read_text())
     snapshot = {
-        "schema_version": 1,
-        "project_id": args.project_id,
-        "app_url": args.app_url.rstrip("/"),
         "api_origin": client.base,
-        "analysis_backend": "flow1",
         "flow1_signal": definition,
         "flow1_definitions": definitions,
-        "flow1_pricing": pricing,
         "window": {"since": since.isoformat(), "until": until.isoformat()},
-        "selection": {
-            "method": "all_persisted_findings",
-            "unit": "unhandled_signal_event",
-            "population_size": len(candidates),
-            "sample_size": len(selected),
-            "selected_event_ids": selected,
-            "inclusion_probability": len(selected) / len(candidates)
-            if candidates
-            else 0,
-            "population_sha256": hashlib.sha256(
-                encode(sorted(candidates)).encode()
-            ).hexdigest(),
-            "frame": "Latest completed findings across compatible Signal versions",
-        },
         "signal_run_summary": {
             "attempts": len(attempts),
             "statuses": dict(Counter(run["status"] for run in attempts.values())),
-            "completed_no_event": sum(
-                run["status"] == "COMPLETED"
-                and run.get("event_id") in (None, "", str(uuid.UUID(int=0)))
-                and int(run.get("input_tokens", 0)) + int(run.get("output_tokens", 0))
-                > 0
-                for run in attempts.values()
-            ),
-            "completed_without_recorded_usage": sum(
-                run["status"] == "COMPLETED"
-                and int(run.get("input_tokens", 0)) + int(run.get("output_tokens", 0))
-                == 0
-                for run in attempts.values()
-            ),
-            "estimated_gross_usd": estimated_cost(list(attempts.values()), pricing)
-            if attempts
-            else 0,
-            "estimated_cost_scope": "all observed attempts in the window, not new charges for this reader",
         },
         "collection_errors": [],
         "attribution_warnings": [],
@@ -157,7 +116,6 @@ def collect_events(client):
     snapshot["latest_runs"] = list(observed.values())
     snapshot["run_owners"] = {}
     snapshot["events"] = collect_cards(client, snapshot, candidates)
-    snapshot["collection_measurements"] = client.measurements
     return snapshot
 
 
@@ -185,7 +143,7 @@ def collect_cards(client, snapshot, candidates):
         by_trace = {trace: [] for trace in traces}
         for owner in owners:
             by_trace.setdefault(owner["trace_id"], []).append(owner)
-        if not ownership_incomplete and "run_owners" in snapshot:
+        if not ownership_incomplete:
             snapshot["run_owners"].update(by_trace)
         if len(events) > len(batch):
             snapshot["collection_errors"].extend(
@@ -226,7 +184,7 @@ def collect_cards(client, snapshot, candidates):
                     }
                 )
                 if attribution["owner"] is None:
-                    snapshot.setdefault("attribution_warnings", []).append(
+                    snapshot["attribution_warnings"].append(
                         {
                             "event_id": event_id,
                             "status": attribution["attribution_status"],

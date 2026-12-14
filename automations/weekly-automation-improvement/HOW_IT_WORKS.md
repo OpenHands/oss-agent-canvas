@@ -3,6 +3,7 @@
 ```mermaid
 flowchart TD
     Start["Schedule or on-demand run"] --> Source["Collect Laminar findings and source health"]
+    Source -->|No eligible findings| Idle["Return source status"]
     Source --> Group["Group findings by mechanism"]
     Group --> Match["Match against GitHub issues and PRs"]
     Match --> Rank["Rank genuinely new topics"]

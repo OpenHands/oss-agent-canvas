@@ -1,4 +1,3 @@
-import json
 import uuid
 
 from attribution import conversation_ids, ownership
@@ -6,15 +5,7 @@ from common import encode
 from laminar import META, SESSION
 
 
-def population(client, inventory, automation_id):
-    automation_ids = {
-        str(uuid.UUID(value))
-        for value in (
-            [automation_id] if isinstance(automation_id, str) else automation_id
-        )
-    }
-    if not automation_ids:
-        raise ValueError("Select at least one automation")
+def population(client, inventory, automation_ids):
     latest = inventory.get("latest_runs", [])
     owners = {
         trace: {encode(row): row for row in rows}
@@ -43,7 +34,6 @@ def population(client, inventory, automation_id):
         owner = attribution["owner"]
         if owner["automation_id"] not in automation_ids:
             continue
-        owner["conversation_id"] = str(uuid.UUID(owner["conversation_id"]))
         event = run.get("event_id")
         has_event = event not in (None, "", str(uuid.UUID(int=0)))
         classified = "unknown"
@@ -54,11 +44,10 @@ def population(client, inventory, automation_id):
                 classified = "non_negative"
         result.append(
             {
-                **owner,
+                "automation_id": owner["automation_id"],
+                "conversation_id": owner["conversation_id"],
                 "trace_id": run["trace_id"],
-                "signal_event_id": event if has_event else None,
                 "classification": classified,
-                "signal_run": run,
             }
         )
     uncertain = ambiguous_conversations | {
@@ -77,131 +66,26 @@ def population(client, inventory, automation_id):
     )
 
 
-class EvidenceReader:
-    fields = {
-        "search_runs": {"classification", "offset"},
-        "read_trace": {"trace_id", "span_id", "field", "offset"},
-        "list_spans": {"trace_id", "offset"},
-        "read_signal": {"event_id", "offset"},
+def list_spans(client, trace_id, offset):
+    trace = str(uuid.UUID(trace_id))
+    rows = client.query(
+        f"SELECT span_id,name,span_type,status,start_time,JSONExtractString(attributes,'{SESSION}') AS conversation_id,length(input) AS input_bytes,length(output) AS output_bytes FROM spans WHERE trace_id='{trace}' ORDER BY start_time,span_id LIMIT 21 OFFSET {offset}"
+    )
+    return {
+        "spans": rows[:20],
+        "next_offset": offset + 20 if len(rows) > 20 else None,
     }
 
-    def __init__(self, client, automation_id, inventory, *, finding_id=None):
-        self.client = client
-        self.finding = None
-        if finding_id is not None:
-            if automation_id is not None:
-                raise ValueError("Choose either automation scope or finding scope")
-            identifier = str(uuid.UUID(finding_id))
-            matching = [
-                r for r in inventory.get("events", []) if r["event"]["id"] == identifier
-            ]
-            if len(matching) != 1:
-                raise ValueError("Finding is outside the prepared inventory")
-            self.finding = matching[0]
-        elif automation_id is None:
-            raise ValueError("Choose an automation or prepared finding")
-        self.automation_id = (
-            str(uuid.UUID(automation_id)) if automation_id is not None else None
-        )
-        self.inventory = inventory
 
-    def owner(self, trace_id):
-        trace = str(uuid.UUID(trace_id))
-        if self.finding is not None:
-            if trace != self.finding["event"]["trace_id"]:
-                raise ValueError("Trace is outside this finding")
-            return trace
-        owners = self.client.query(
-            f"SELECT DISTINCT JSONExtractString(attributes,'{META}automation.id') AS automation_id FROM spans WHERE trace_id='{trace}' AND JSONExtractString(attributes,'{META}automation.id') != ''"
-        )
-        if {row["automation_id"] for row in owners} != {self.automation_id}:
-            raise ValueError("Trace is outside this automation")
-        return trace
-
-    def execute(self, name, arguments):
-        if name not in self.fields or set(arguments) != self.fields[name]:
-            raise ValueError("Unsupported evidence request")
-        offset = arguments["offset"]
-        if type(offset) is not int or not 0 <= offset <= 10_000_000:
-            raise ValueError("Invalid evidence offset")
-        if name == "search_runs":
-            if arguments["classification"] not in ("negative", "non_negative", "all"):
-                raise ValueError("Invalid run classification")
-            if self.finding is not None:
-                rows = [
-                    {
-                        "trace_id": self.finding["event"]["trace_id"],
-                        "signal_event_id": self.finding["event"]["id"],
-                        "classification": "negative",
-                        "attribution_status": self.finding.get(
-                            "attribution_status", "resolved"
-                        ),
-                        **{
-                            k: v
-                            for k, v in self.finding.items()
-                            if k in ("owner", "owner_candidates")
-                        },
-                    }
-                ]
-            else:
-                rows = population(self.client, self.inventory, self.automation_id)
-            rows = [
-                row
-                for row in rows
-                if arguments["classification"] == "all"
-                or row["classification"] == arguments["classification"]
-            ]
-            result = {
-                "runs": rows[offset : offset + 20],
-                "total": len(rows),
-                "next_offset": offset + 20 if len(rows) > offset + 20 else None,
-            }
-        elif name == "read_signal":
-            identifier = str(uuid.UUID(arguments["event_id"]))
-            if self.finding is not None and identifier != self.finding["event"]["id"]:
-                raise ValueError("Signal is outside this finding")
-            rows = self.client.query(
-                f"SELECT id,trace_id,signal_id,signal_version,severity,payload FROM signal_events WHERE id='{identifier}' LIMIT 2"
-            )
-            if len(rows) != 1:
-                raise ValueError("Signal is missing or ambiguous")
-            self.owner(rows[0]["trace_id"])
-            if self.finding is not None and any(
-                rows[0][key] != self.finding["event"][key]
-                for key in ("signal_id", "signal_version")
-            ):
-                raise ValueError("Signal differs from the prepared finding")
-            payload = rows[0].pop("payload")
-            text = payload if isinstance(payload, str) else json.dumps(payload)
-            result = {
-                **rows[0],
-                "payload": text[offset : offset + 12000],
-                "total_chars": len(text),
-                "next_offset": offset + 12000 if len(text) > offset + 12000 else None,
-            }
-        else:
-            trace = self.owner(arguments["trace_id"])
-            if name == "list_spans":
-                rows = self.client.query(
-                    f"SELECT span_id,name,span_type,status,start_time,JSONExtractString(attributes,'{SESSION}') AS conversation_id,length(input) AS input_bytes,length(output) AS output_bytes FROM spans WHERE trace_id='{trace}' ORDER BY start_time,span_id LIMIT 21 OFFSET {offset}"
-                )
-                result = {
-                    "spans": rows[:20],
-                    "next_offset": offset + 20 if len(rows) > 20 else None,
-                }
-            else:
-                span = str(uuid.UUID(arguments["span_id"]))
-                field = arguments["field"]
-                if field not in ("input", "output"):
-                    raise ValueError("Invalid trace field")
-                rows = self.client.query(
-                    f"SELECT span_id,lengthUTF8({field}) AS total_chars,substringUTF8({field},{offset + 1},12000) AS content FROM spans WHERE trace_id='{trace}' AND span_id='{span}' LIMIT 2"
-                )
-                if len(rows) != 1:
-                    raise ValueError("Span is missing or ambiguous")
-                result = rows[0] | {
-                    "next_offset": offset + 12000
-                    if rows[0]["total_chars"] > offset + 12000
-                    else None
-                }
-        return result
+def read_span(client, trace_id, span_id, field, offset):
+    trace = str(uuid.UUID(trace_id))
+    span = str(uuid.UUID(span_id))
+    if field not in ("input", "output"):
+        raise ValueError("Invalid trace field")
+    rows = client.query(
+        f"SELECT span_id,lengthUTF8({field}) AS total_chars,substringUTF8({field},{offset + 1},12000) AS content FROM spans WHERE trace_id='{trace}' AND span_id='{span}' LIMIT 2"
+    )
+    if len(rows) != 1:
+        raise ValueError("Span is missing or ambiguous")
+    end = offset + 12000
+    return rows[0] | {"next_offset": end if rows[0]["total_chars"] > end else None}

@@ -2,22 +2,26 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from raw_evidence import EvidenceReader, population
+from common import encode
+from finding_source import LaminarFindingSource
+from raw_evidence import population
+from test_weekly import PROJECT, SIGNAL, inventory, record
 
 OWNER = str(uuid.UUID(int=1))
-TRACE = str(uuid.UUID(int=2))
 SPAN = str(uuid.UUID(int=3))
 EVENT = str(uuid.UUID(int=4))
 
 
-def test_raw_evidence_requires_ownership_and_pages_originals():
+def test_span_reads_stay_inside_the_prepared_finding(tmp_path):
     queries = []
+    observed = record()
+    trace = observed["event"]["trace_id"]
+    frame = tmp_path / "inventory.json"
+    frame.write_text(encode(inventory([observed])))
 
     class Client:
         def query(self, sql):
             queries.append(sql)
-            if "SELECT DISTINCT" in sql:
-                return [{"automation_id": OWNER}]
             return [
                 {
                     "span_id": SPAN,
@@ -26,22 +30,27 @@ def test_raw_evidence_requires_ownership_and_pages_originals():
                 }
             ]
 
-    reader = EvidenceReader(Client(), OWNER, {})
-    result = reader.execute(
-        "read_trace",
-        {"trace_id": TRACE, "span_id": SPAN, "field": "output", "offset": 12000},
+    source = LaminarFindingSource(
+        {
+            "input": str(frame),
+            "project_id": PROJECT,
+            "signal_id": SIGNAL,
+            "laminar_base_url": "https://example.test",
+        },
+        {},
     )
+    source.collect()
+    source.client = Client()
+    result = source.read("span", "f1", 12000, SPAN, "output")
     assert result["next_offset"] == 24000
     assert result["content"] == "Original omitted detail"
     assert "substringUTF8(output,12001,12000)" in queries[-1]
-    reader.client.query = lambda sql: [{"automation_id": str(uuid.UUID(int=99))}]
-    with pytest.raises(ValueError, match="outside this automation"):
-        reader.execute("list_spans", {"trace_id": TRACE, "offset": 0})
-    with pytest.raises(ValueError):
-        reader.execute(
-            "read_trace",
-            {"trace_id": TRACE, "span_id": SPAN, "field": "api_key", "offset": 0},
-        )
+    assert f"WHERE trace_id='{trace}'" in queries[-1]
+    with pytest.raises(KeyError):
+        source.read("spans", trace, 0, "", "")
+    with pytest.raises(ValueError, match="Invalid trace field"):
+        source.read("span", "f1", 0, SPAN, "api_key")
+    assert len(queries) == 1
 
 
 def test_non_negative_frame_excludes_unscored_and_mixed_conversations():
@@ -73,7 +82,7 @@ def test_non_negative_frame_excludes_unscored_and_mixed_conversations():
             }
         )
     client = SimpleNamespace(query=lambda sql: owners)
-    rows = population(client, {"latest_runs": runs}, OWNER)
+    rows = population(client, {"latest_runs": runs}, {OWNER})
     controls = [row for row in rows if row["classification"] == "non_negative"]
     assert len(controls) == 1
     assert controls[0]["conversation_id"] == str(uuid.UUID(int=4))

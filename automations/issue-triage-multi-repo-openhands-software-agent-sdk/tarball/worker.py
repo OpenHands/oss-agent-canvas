@@ -155,7 +155,7 @@ class IssueTriage(GitHubRepository):
         }
         body = issue.get("body") or ""
         if "automation-improvement" in labels or re.search(
-            r"(?m)^[ \t]*<!-- automation-improvement-(?:backlog|epic|topic|triage): [^\n]+ -->[ \t]*$",
+            r"(?m)^[ \t]*<!-- automation-improvement-(?:backlog|epic|topic|triage): [^\r\n]+ -->[ \t]*\r?$",
             body,
         ):
             return

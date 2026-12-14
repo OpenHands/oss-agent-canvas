@@ -19,16 +19,13 @@ it posted, report it as uncertain and continue with other topics.
 Update the weekly summary when there is verified work or a deferral worth
 reporting. Search for `Automation improvement discovery: WEEK` and reuse the
 issue with the exact marker `<!-- automation-improvement-triage: SCOPE/WEEK -->`
-in its body.
-If none exists, create it. Use these Markdown sections as applicable:
+in its body. If none exists, create it. Use these Markdown sections as applicable:
 
 - `## Filed` lists new issues and why they matter.
 - `## Added evidence` links to comments and explains what they add.
 - `## Deferred` names topics that need more evidence and why.
 
-Merge entries across runs and preserve maintainers' notes. When updating a
-summary from an earlier version, preserve its reported links and omit any old
-JSON journal from the updated report. A summary is a report of outcomes.
+Merge entries across runs and preserve maintainers' notes.
 
 If `maintain_epic` is enabled and open work changed, update the index marked
 `<!-- automation-improvement-epic: SCOPE -->` with open issues and the latest

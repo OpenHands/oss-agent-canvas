@@ -34,15 +34,6 @@ def conversation_ids(record):
     )
 
 
-def unit(record):
-    owner = record.get("owner")
-    return (
-        ("conversation", owner["conversation_id"])
-        if owner
-        else ("trace", record["event"]["trace_id"])
-    )
-
-
 def ownership(rows, incomplete=False):
     fields = ("automation_id", "conversation_id", "run_id")
     unique = {}

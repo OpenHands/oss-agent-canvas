@@ -416,6 +416,22 @@ def test_frozen_inventory_uses_only_read_credentials(packaged):
         "--input",
         str(frame),
         triage_agent={"api_mode": "responses", "max_run_seconds": 55},
+        max_inference_cost_usd=1.5,
+        max_run_seconds=70,
     )
     assert report["preview"] and report["finding_count"] == 1
+    assert report["budget"]["max_inference_cost_usd"] == 1.5
+    assert report["budget"]["max_run_seconds"] == 70
     assert json.loads(state_path.read_text())["requests"] == [["GET", ISSUE + "/1"]]
+
+
+def test_empty_window_finishes_without_starting_agent(packaged):
+    server, run, state_path = packaged
+    server.rows = []
+
+    report = run()
+
+    assert report["status"] == "completed"
+    assert report["finding_count"] == 0
+    assert report["source_health"]["status"] == "no_activity"
+    assert not server.calls and not state_path.exists()

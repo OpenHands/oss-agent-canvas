@@ -8,7 +8,7 @@ from common import encode, page, read_json, redact, timestamp
 from events import collect_events, signal_health
 from flow1 import definition_key, signal_definition
 from laminar import Laminar, object_value
-from raw_evidence import EvidenceReader, population
+from raw_evidence import list_spans, population, read_span
 from signal_runs import latest_events
 
 
@@ -18,7 +18,6 @@ class LaminarFindingSource:
         self.options = SimpleNamespace(
             project_id=str(uuid.UUID(config["project_id"])),
             signal_id=str(uuid.UUID(config["signal_id"])),
-            app_url=config.get("app_url", "https://laminar.app.all-hands.dev"),
             since=config.get("since"),
             until=config.get("until"),
             lookback_days=config.get("lookback_days", 7),
@@ -122,6 +121,8 @@ class LaminarFindingSource:
         return self.client
 
     def read(self, section, reference, offset, part, field):
+        if type(offset) is not int or not 0 <= offset <= 10_000_000:
+            raise ValueError("Invalid evidence offset")
         if section == "finding":
             record = self.records[reference]
             payload = object_value(record["event"]["payload"])
@@ -168,16 +169,11 @@ class LaminarFindingSource:
         record = self.records[reference]
         if section == "current":
             return {"current": self.is_current(record)}
-        reader = EvidenceReader(
-            self._client(), None, {"events": [record]}, finding_id=record["event"]["id"]
-        )
-        arguments = {"trace_id": record["event"]["trace_id"], "offset": offset}
+        trace = record["event"]["trace_id"]
         if section == "spans":
-            return reader.execute("list_spans", arguments)
+            return list_spans(self._client(), trace, offset)
         if section == "span":
-            return reader.execute(
-                "read_trace", arguments | {"span_id": part, "field": field}
-            )
+            return read_span(self._client(), trace, part, field, offset)
         raise ValueError("Unknown evidence section")
 
     def is_current(self, record):

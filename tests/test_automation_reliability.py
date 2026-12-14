@@ -1,9 +1,12 @@
 import ast
+import hashlib
 import json
+import re
 import types
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,6 +186,52 @@ class ReviewerReliabilityTests(unittest.TestCase):
                         'json': json, 'HTTPError': urllib.error.HTTPError, 'UUID': UUID}
                     check = load_function(path, '_runtime_archived', namespace)
                     self.assertEqual(check('http://agent', 'key', UUID(int=1)), not can_resume)
+
+
+class IssueTriageReliabilityTests(unittest.TestCase):
+    def test_discovery_issues_skip_both_triage_workers(self):
+        workers = [
+            'plugins/issue-triage/scripts/worker.py',
+            'automations/issue-triage-multi-repo-openhands-software-agent-sdk/tarball/worker.py',
+        ]
+        cases = [
+            (f'### Details\n\n<!-- automation-improvement-{kind}: scope -->\n', [], True)
+            for kind in ('backlog', 'epic', 'topic', 'triage')
+        ] + [
+            ('### Details\r\n\r\n<!-- automation-improvement-topic: scope -->\r\n', [], True),
+            ('Ordinary issue', [{'name': 'automation-improvement'}], True),
+            ('Ordinary issue\n<!-- automation-improvement-finding: id -->', [], False),
+            ('Ordinary issue', [], False),
+        ]
+        for path in workers:
+            submit = load_function(ROOT / path, '_submit', {
+                're': re,
+                'hashlib': hashlib,
+                'json': json,
+                'READINESS_CHECK_MARKER': '<!-- issue-readiness-check -->',
+                'TRIAGE_FORMAT_VERSION': 2,
+                'author_body': lambda body: body,
+                'print': Mock(),
+            })
+            for body, labels, skipped in cases:
+                with self.subTest(path=path, body=body, labels=labels):
+                    deliver = Mock(return_value={
+                        'disposition': 'created', 'conversation_id': 'id',
+                    })
+                    triage = types.SimpleNamespace(
+                        gh_pages=Mock(return_value=[]),
+                        repository='Example/source',
+                        dispatcher=types.SimpleNamespace(deliver=deliver),
+                        _prompt=Mock(),
+                    )
+                    issue = {'number': 1, 'title': 'A bug', 'body': body, 'labels': labels}
+                    submit(triage, 12, issue, [])
+                    if skipped:
+                        triage.gh_pages.assert_not_called()
+                        deliver.assert_not_called()
+                    else:
+                        triage.gh_pages.assert_called_once_with('/issues/1/comments')
+                        deliver.assert_called_once()
 
 
 if __name__ == '__main__':

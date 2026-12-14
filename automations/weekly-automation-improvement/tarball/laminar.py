@@ -1,6 +1,5 @@
 import json
 import os
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,7 +38,6 @@ class Laminar:
             "::1",
         ):
             raise ValueError("Remote Laminar requires HTTPS")
-        self.measurements = []
 
     def request(self, url, body=None, timeout=30, method=None):
         request = urllib.request.Request(
@@ -51,7 +49,6 @@ class Laminar:
                 "Content-Type": "application/json",
             },
         )
-        started = time.monotonic()
         try:
             with urllib.request.build_opener(NoRedirect()).open(
                 request, timeout=timeout
@@ -61,9 +58,6 @@ class Laminar:
             raise ValueError(f"Laminar HTTP {error.code}; no automatic retry") from None
         if len(raw) > self.args.max_response_bytes:
             raise ValueError("Laminar response exceeds its byte budget")
-        self.measurements.append(
-            {"seconds": round(time.monotonic() - started, 3), "bytes": len(raw)}
-        )
         return json.loads(raw)
 
     def query(self, sql):

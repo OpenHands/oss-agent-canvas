@@ -111,9 +111,6 @@ def test_scope_and_configuration_are_injected(tmp_path):
         config | {"summary_namespace": "validation"}, source, False, 2
     )
     assert isolated["scope"] != first["scope"]
-    assert isolated == settings_for(
-        config | {"ledger_namespace": "validation"}, source, False, 2
-    )
 
 
 def test_saved_openhands_profile_is_still_supported(monkeypatch):

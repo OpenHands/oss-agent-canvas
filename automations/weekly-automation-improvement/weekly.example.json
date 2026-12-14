@@ -2,7 +2,6 @@
   "project_id": "YOUR_LAMINAR_PROJECT_UUID",
   "signal_id": "YOUR_SIGNAL_UUID",
   "laminar_base_url": "https://laminar-api.app.all-hands.dev",
-  "app_url": "https://laminar.app.all-hands.dev",
   "llm_base_url": "https://llm-proxy.app.all-hands.dev",
   "repository": "OpenHands/oss-agent-canvas",
   "github_token_secret": "GITHUB_TOKEN",
@@ -17,8 +16,7 @@
     "max_run_seconds": 600,
     "max_output_tokens": 16384
   },
-  "repositories": {},
-  "work_scope": "customer_stack",
+  "repositories": [],
   "finding_batch_size": 60,
   "population_limit": 10000,
   "lookback_days": 7,

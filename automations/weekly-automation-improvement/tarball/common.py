@@ -4,13 +4,10 @@ import os
 import re
 from functools import lru_cache
 
-EXPLICIT_SECRET = re.compile(
-    r"\bsk-[\w-]{8,}|gh[pousr]_[\w]{15,}|github_pat_[\w]{15,}|xox[baprs]-[\w-]+|Bearer\s+\S+"
-)
 SECRET = re.compile(
     r"(?P<protocol_marker><!-- triage-source:[a-f0-9]{64} -->)|"
-    + EXPLICIT_SECRET.pattern
-    + r"|(?P<opaque>(?<![\w/.-])[A-Za-z0-9_-]{48,}(?![\w/.-]))"
+    r"\bsk-[\w-]{8,}|gh[pousr]_[\w]{15,}|github_pat_[\w]{15,}|xox[baprs]-[\w-]+|Bearer\s+\S+"
+    r"|(?P<opaque>(?<![\w/.-])[A-Za-z0-9_-]{48,}(?![\w/.-]))"
 )
 
 ASSIGNMENT = re.compile(
@@ -36,14 +33,12 @@ def _environment_secrets(environment):
     }
 
 
-def redact(value, *, opaque=True):
+def redact(value):
     secrets = _environment_secrets(tuple(os.environ.items())) | _explicit_secrets
-    return _redact(
-        value, opaque, sorted(secrets, key=lambda value: (-len(value), value))
-    )
+    return _redact(value, sorted(secrets, key=lambda value: (-len(value), value)))
 
 
-def _redact(value, opaque, secrets):
+def _redact(value, secrets):
     if isinstance(value, dict):
         return {
             key: "[REDACTED]"
@@ -57,15 +52,15 @@ def _redact(value, opaque, secrets):
                 "credentials",
             )
             or key.lower().endswith(("_api_key", "_secret_key", "_secret", "_token"))
-            else _redact(item, opaque, secrets)
+            else _redact(item, secrets)
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [_redact(item, opaque, secrets) for item in value]
+        return [_redact(item, secrets) for item in value]
     if isinstance(value, str):
         for secret in secrets:
             value = value.replace(secret, "[REDACTED]")
-        value = (SECRET if opaque else EXPLICIT_SECRET).sub(
+        value = SECRET.sub(
             lambda match: (
                 match[0]
                 if match.lastgroup == "protocol_marker"

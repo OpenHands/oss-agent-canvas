@@ -41,8 +41,6 @@ def settings_for(config, source, dry_run, limit):
         for name in names
     ):
         raise ValueError("Use owner/repository names for GitHub destinations")
-    if config.get("work_scope", "customer_stack") != "customer_stack":
-        raise ValueError("Use explicit repositories with customer_stack scope")
     if type(limit) is not int or not 1 <= limit <= 3:
         raise ValueError("Choose one to three representatives per topic")
     if profile := config.get("triage_agent_profile"):
@@ -60,9 +58,7 @@ def settings_for(config, source, dry_run, limit):
         if option in config and type(config[option]) is not bool:
             raise ValueError(f"{option} must be a boolean")
     default_namespace = "validation" if config.get("isolated_validation") else "default"
-    namespace = config.get(
-        "summary_namespace", config.get("ledger_namespace", default_namespace)
-    )
+    namespace = config.get("summary_namespace", default_namespace)
     if not isinstance(namespace, str) or not re.fullmatch(r"[\w.-]{1,60}", namespace):
         raise ValueError("Invalid summary_namespace")
     scope = hashlib.sha256(
@@ -95,6 +91,26 @@ def run(config, *, dry_run=False, limit=3):
             "source_health": evidence["health"],
             "summary": "The Signal window has attempts and no completions.",
         }
+    result = {"status": "completed", "run_report": "No eligible findings collected."}
+    if evidence["findings"]:
+        result = review_findings(
+            config, credentials, source, settings, evidence, budget
+        )
+    if evidence["collection_errors"] and result["status"] == "completed":
+        result["status"] = "partial"
+    return redact(
+        result
+        | {
+            "source_health": evidence["health"],
+            "finding_count": len(evidence["findings"]),
+            "preview": preview,
+            "budget": budget.snapshot(),
+        }
+    )
+
+
+def review_findings(config, credentials, source, settings, evidence, budget):
+    preview = settings["preview"]
     token = (
         os.environ.get("GH_READ_TOKEN")
         if preview
@@ -109,20 +125,9 @@ def run(config, *, dry_run=False, limit=3):
         workspace = Path(directory)
         (workspace / "findings.json").write_text(encode(evidence), encoding="utf-8")
         with terminal_environment(workspace, token):
-            result = run_agent(
+            return run_agent(
                 llm, source, settings, agent_settings, workspace, token, budget
             )
-    if evidence["collection_errors"] and result["status"] == "completed":
-        result["status"] = "partial"
-    return redact(
-        result
-        | {
-            "source_health": evidence["health"],
-            "finding_count": len(evidence["findings"]),
-            "preview": preview,
-            "budget": budget.snapshot(),
-        }
-    )
 
 
 def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
