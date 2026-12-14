@@ -18,8 +18,8 @@ judgment when there is no template.
 In preview mode, `github_token_available` indicates whether to use `gh` with
 the read-only token. Otherwise use the public GitHub REST API. Check existing
 work before proposing a draft. If a necessary lookup fails, mark the draft as
-provisional and report partial. Include each draft issue's title and body in
-`run_report`.
+provisional and report partial. Include each draft issue's title and visible
+body in `run_report`. Refer to supporting findings by their short references.
 
 Add `<!-- automation-improvement-finding: FINDING_ID -->` on its own line for
 each covered finding in a new issue or comment. These markers identify all
@@ -29,13 +29,16 @@ Use the supplied scope and stable finding IDs to recognize work already posted.
 When `isolated_validation` is true, only match issues or PRs with the topic
 marker for this scope.
 
-After posting, verify the result with a direct read of the returned URL. If
-the result is unclear, check the newest issues in the destination or the
-latest comments on the target directly for the matching marker. If you still
-cannot tell whether it posted, report it as uncertain and continue with other
-topics.
-Use a body file for long Markdown posts. If an incomplete shell command stalls,
-interrupt it and check the destination for any completed write before retrying.
+Send each issue or comment creation once per run. Use one creation per shell
+command. Verify it by reading the returned URL. A 5xx response, timeout, or
+lost output can follow a successful write. After one of these outcomes, read
+the newest issues in the destination or the latest comments on the target
+and look for the exact marker. Record the existing URL when confirmed. If the
+read is inconclusive, stop work on that write and report partial. Continue
+with other topics. A later run can reconsider it through normal matching.
+
+Use a body file for long Markdown posts. Interrupt a stalled shell command
+and check the destination for any completed write.
 
 ## Report thread
 
