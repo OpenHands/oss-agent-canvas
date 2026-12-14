@@ -112,7 +112,7 @@ class Server(ThreadingHTTPServer):
             for tool in message["tools"]
         }
         assert {"terminal", "read_evidence", "finish"} <= names
-        assert not names & {"task", "browser", "task_run"}
+        assert not names & {"task", "task_tracker", "browser", "task_run"}
         identifier = len(self.calls) + 1
         self.calls.append(action)
         if responses:
@@ -401,7 +401,18 @@ def test_standard_terminal_publishes_and_recognizes_evidence(packaged, existing_
         )
     )
     server.steps = [
-        terminal("Run settings", f"gh api {shlex.quote(recent)}"),
+        (
+            "source_snapshot",
+            "read_evidence",
+            {
+                "section": "catalog",
+                "reference": "",
+                "offset": 0,
+                "part": "",
+                "field": "",
+            },
+        ),
+        terminal(finding_id, f"gh api {shlex.quote(recent)}"),
         *([terminal(title, f"gh api {comments}")] if existing_pr else []),
         (
             "read_evidence",

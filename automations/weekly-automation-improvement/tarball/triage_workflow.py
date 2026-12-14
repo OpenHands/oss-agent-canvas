@@ -92,9 +92,13 @@ def run(config, *, dry_run=False, limit=3):
             "summary": "The Signal window has attempts and no completions.",
         }
     result = {"status": "completed", "run_report": "No eligible findings collected."}
-    if evidence["findings"] or not preview:
+    if evidence["finding_count"] or not preview:
         result = review_findings(
-            config, credentials, source, settings, evidence, budget
+            config,
+            credentials,
+            source,
+            settings | {"source_snapshot": evidence},
+            budget,
         )
     if evidence["collection_errors"] and result["status"] == "completed":
         result["status"] = "partial"
@@ -102,14 +106,14 @@ def run(config, *, dry_run=False, limit=3):
         result
         | {
             "source_health": evidence["health"],
-            "finding_count": len(evidence["findings"]),
+            "finding_count": evidence["finding_count"],
             "preview": preview,
             "budget": budget.snapshot(),
         }
     )
 
 
-def review_findings(config, credentials, source, settings, evidence, budget):
+def review_findings(config, credentials, source, settings, budget):
     preview = settings["preview"]
     token = (
         os.environ.get("GH_READ_TOKEN")
@@ -119,11 +123,11 @@ def review_findings(config, credentials, source, settings, evidence, budget):
     if not preview and not token.startswith("ghs_"):
         raise ValueError("Publication requires a seeded GitHub App installation token")
     register_secret(token)
+    settings = settings | {"github_token_available": bool(token)}
     agent_settings = config.get("triage_agent", {})
     llm = model_config(config, credentials, agent_settings)
     with TemporaryDirectory(prefix="discovery-") as directory:
         workspace = Path(directory)
-        (workspace / "findings.json").write_text(encode(evidence), encoding="utf-8")
         with terminal_environment(workspace, token):
             return run_agent(
                 llm, source, settings, agent_settings, workspace, token, budget
@@ -146,11 +150,17 @@ def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
         finish_tool_response_schema=FINISH_SCHEMA,
     )
     tools = [
-        Tool(name=tool.name, params={"terminal_type": "subprocess"})
+        Tool(
+            name=tool.name,
+            params={
+                "terminal_type": "subprocess",
+                "max_observation_wait_seconds": 20,
+            },
+        )
         if tool.name == TerminalTool.name
         else tool
         for tool in preset.tools
-        if tool.name != "task"
+        if tool.name not in ("task", "task_tracker")
     ]
     agent = preset.model_copy(
         update={

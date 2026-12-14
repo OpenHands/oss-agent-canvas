@@ -40,12 +40,34 @@ def test_frozen_inventory_uses_current_observations_and_hides_source_ids(tmp_pat
     Path(config["input"]).write_text(encode(frame))
     source = LaminarFindingSource(config, {})
     snapshot = source.collect()
-    (item,) = snapshot["findings"]
+    assert snapshot["finding_count"] == 1
+    catalog = source.read("catalog", "", 0, "", "")
+    (item,) = catalog["findings"]
     assert item["ref"] == "f1"
     assert len(item["finding_id"]) == 64
-    assert live["event"]["id"] not in encode(snapshot)
-    assert live["event"]["trace_id"] not in encode(snapshot)
+    assert live["event"]["id"] not in encode(catalog)
+    assert live["event"]["trace_id"] not in encode(catalog)
     assert "Failure hidden" in source.read("finding", "f1", 0, "", "")["content"]
+    assert source.client is None
+
+
+def test_frozen_catalog_pages_findings_without_live_reads(tmp_path):
+    config = config_for(tmp_path)
+    Path(config["input"]).write_text(
+        encode(inventory([record(i) for i in range(1, 21)]))
+    )
+    source = LaminarFindingSource(config, {})
+
+    assert source.collect()["finding_count"] == 20
+    first = source.read("catalog", "", 0, "", "")
+    second = source.read("catalog", "", first["next_offset"], "", "")
+    last = source.read("catalog", "", second["next_offset"], "", "")
+
+    assert [len(page["findings"]) for page in (first, second, last)] == [8, 8, 4]
+    assert last["next_offset"] is None
+    assert [
+        card["ref"] for page in (first, second, last) for card in page["findings"]
+    ] == [f"f{i}" for i in range(1, 21)]
     assert source.client is None
 
 

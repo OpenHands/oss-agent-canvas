@@ -79,10 +79,7 @@ class LaminarFindingSource:
                 "attribution_warnings": len(
                     self.inventory.get("attribution_warnings", [])
                 ),
-                "findings": [
-                    self._card(reference, row)
-                    for reference, row in self.records.items()
-                ],
+                "finding_count": len(self.records),
             }
         )
 
@@ -123,6 +120,28 @@ class LaminarFindingSource:
     def read(self, section, reference, offset, part, field):
         if type(offset) is not int or not 0 <= offset <= 10_000_000:
             raise ValueError("Invalid evidence offset")
+        if section == "catalog":
+            end = min(offset + 8, len(self.records))
+            findings = []
+            for index in range(offset + 1, end + 1):
+                ref = f"f{index}"
+                card = self._card(ref, self.records[ref])
+                findings.append(
+                    {
+                        "ref": ref,
+                        "finding_id": card["finding_id"],
+                        "group_hint": card["group_hint"],
+                        "observed_at": card["observed_at"],
+                        "attribution": card["attribution"],
+                        "automation_names": card["automation_names"][:3],
+                        "summary": card["summary"],
+                        "outcome": card["outcome"],
+                    }
+                )
+            return {
+                "findings": findings,
+                "next_offset": end if end < len(self.records) else None,
+            }
         if section == "finding":
             record = self.records[reference]
             payload = object_value(record["event"]["payload"])
