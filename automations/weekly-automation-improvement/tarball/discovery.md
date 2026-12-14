@@ -16,8 +16,9 @@ If there are no eligible findings, finish without searching destinations.
    too little evidence. Consider closed work as history. A fresh regression
    needs evidence that explains why earlier work did not cover it.
 3. Rank genuinely new topics P0 to P3 by observed impact, confidence, and
-   actionability. Describe the observed failure, its impact, and a testable
-   change. Keep scope claims within the evidence.
+   actionability. Use the ranking to decide what to file. Describe the observed
+   failure, its impact, and a testable change. Include a concrete trigger or
+   error status when the evidence supports it and it is safe to share.
 
 Work on at most `finding_batch_size` findings per run. Use up to
 `max_representatives_per_topic` findings as examples in a topic, and identify
@@ -26,11 +27,12 @@ limit. Note any unreviewed or deferred work in the run report. Preserve original
 evidence at its source. Published content must exclude secrets, private
 identifiers, quotes, and private locations. Use opaque finding IDs for references.
 
-Use `read_evidence` to page finding details, inspect supporting records, and
-check freshness. Before publishing, check representative findings against
+Use `read_evidence` to page finding details and inspect supporting records.
+Before publishing an issue or comment, check representative findings against
 current source results. If the check fails or a finding was superseded, defer
 or decline it and continue.
 
-In preview mode do read-only work and report proposed outcomes through finish
-in run_report. Report partial when a publication remains uncertain or the
-evidence window failed in part, and blocked when you could not proceed.
+In preview mode, assess the snapshot as captured and reserve live freshness
+checks for publication. Do read-only work and report proposed outcomes through
+finish in `run_report`. Report partial when a publication remains uncertain or
+the evidence window failed in part, and blocked when you could not proceed.
