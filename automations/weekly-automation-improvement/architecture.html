@@ -71,7 +71,7 @@
       transform: translateY(-50%);
       font-size: 1.25rem;
     }
-    .stage.planner { background: var(--soft-green); }
+    .stage.discovery { background: var(--soft-green); }
     .stage .role {
       margin: 0 0 .5rem;
       color: var(--green);
@@ -129,15 +129,15 @@
         <li class="stage">
           <p class="role">Source</p>
           <h3>Laminar Flow-1</h3>
-          <p>The launcher collects findings for the configured window. A read-only tool lets the agent inspect selected evidence and check that findings are still current. An empty window ends the run before the agent starts.</p>
+          <p>The launcher collects findings for the configured window. A read-only tool lets the agent inspect selected evidence and check that findings are still current.</p>
         </li>
-        <li class="stage planner">
-          <p class="role">Planner</p>
+        <li class="stage discovery">
+          <p class="role">Discovery</p>
           <h3>OpenHands agent</h3>
           <ol>
             <li>Group findings by the underlying failure mechanism.</li>
             <li>Match each group against existing issues and pull requests.</li>
-            <li>Rank genuinely new topics by impact, confidence, and actionability.</li>
+            <li>File an issue for each supported problem that needs one.</li>
           </ol>
         </li>
         <li class="stage">
@@ -146,17 +146,18 @@
           <p>The same agent uses <code>gh</code> with a repository-scoped GitHub App token. It follows the repository’s issue conventions and comments on existing work when it has materially new evidence.</p>
         </li>
       </ol>
+      <p>The separate issue-triage workflow takes over priority, acceptance criteria, and readiness for newly filed topics in repositories where it is enabled.</p>
     </section>
 
     <section class="aside-grid" aria-label="Persistence and portability">
       <div>
-        <h2>What persists</h2>
-        <p>Raw evidence stays in Laminar. GitHub issues and comments carry opaque finding IDs to help recognize evidence already posted. The weekly Markdown summary links to new issues and comments and describes deferrals. Each run uses a temporary workspace.</p>
-        <p>After an unclear response, the agent checks recent issues or comments for the matching finding ID and reports anything it still can’t verify.</p>
+        <h2>One report thread per scope</h2>
+        <p>The report issue’s description shows the latest coverage and outcomes, links to the weekly update, and holds the open-work index. It stays current on quiet weeks too. Each dated comment records the analysis window, issues filed, evidence added, and follow-ups worth revisiting. Reruns add any new outcomes to that week’s comment.</p>
+        <p>Finding IDs on issues and evidence comments help the agent recognize repeat evidence. Raw evidence stays in Laminar, and the workspace is temporary.</p>
       </div>
       <div>
         <h2>Where other integrations fit</h2>
-        <p>The launcher currently connects Laminar Flow-1 to GitHub. The triage policy lives in a shared prompt, and the GitHub playbook covers search and publication.</p>
+        <p>The launcher currently connects Laminar Flow-1 to GitHub. The discovery policy lives in a shared prompt, and the GitHub playbook covers search and publication.</p>
         <p>A source adapter for Slack or GitLab could supply the same finding fields and evidence references. A different destination would supply its own playbook and credentials. The launcher would need to select those integrations before a run could swap or combine them.</p>
       </div>
     </section>
@@ -183,7 +184,7 @@
         <ul>
           <li><code>lookback_days</code> defaults to seven. <code>since</code> and <code>until</code> set an exact window of up to 30 days. <code>population_limit</code> bounds collection, <code>finding_batch_size</code> bounds review, and <code>--limit</code> sets one to three examples per topic.</li>
           <li>Frozen inventories run in preview mode. Previews use public read endpoints or the optional read-only <code>GH_READ_TOKEN</code> for private repositories. Publication requires live findings so the agent can check freshness.</li>
-          <li>For isolated testing use a test repository, a token scoped to it, <code>isolated_validation=true</code>, and a dedicated <code>summary_namespace</code>. The agent matches only test work marked for that scope. <code>maintain_epic</code> controls the optional open-work index.</li>
+          <li>For isolated testing use a test repository, a token scoped to it, <code>isolated_validation=true</code>, and a dedicated <code>summary_namespace</code>. The agent matches only test work marked for that scope. <code>maintain_epic</code> controls the open-work index in the report issue’s description.</li>
           <li>Deferred and declined findings remain eligible for reconsideration while they’re inside the analysis window.</li>
         </ul>
       </details>

@@ -92,7 +92,7 @@ def run(config, *, dry_run=False, limit=3):
             "summary": "The Signal window has attempts and no completions.",
         }
     result = {"status": "completed", "run_report": "No eligible findings collected."}
-    if evidence["findings"]:
+    if evidence["findings"] or not preview:
         result = review_findings(
             config, credentials, source, settings, evidence, budget
         )

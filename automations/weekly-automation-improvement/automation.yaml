@@ -2,7 +2,7 @@ enabled: true
 entrypoint: .venv/bin/python triage_workflow.py
 keep_alive: false
 model: null
-name: Automation Improvement — Discover and Prioritize
+name: Automation Improvement — Discover and Report
 preset_metadata: null
 prompt: null
 setup_script_path: setup.sh

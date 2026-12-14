@@ -1,3 +1,4 @@
+import datetime as dt
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from test_weekly import SIGNAL, inventory, record
+from test_weekly import PROJECT, SIGNAL, inventory, record
 
 TOKEN = "ghs_discovery_test_installation"
 MODEL_KEY = "test-provider-token"
@@ -41,7 +42,7 @@ payload = (
     json.loads(Path(args[args.index("--input") + 1]).read_text())
     if "--input" in args else None
 )
-assert method == "GET" or (method == "POST" and not state["preview"])
+assert method == "GET" or (method in ("POST", "PATCH") and not state["preview"])
 status = 0
 if endpoint.startswith("repos/Outside/"):
     print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr)
@@ -53,15 +54,29 @@ elif target == ISSUE:
         state["issues"].append(response)
     else:
         response = state["issues"]
-elif target == ISSUE + "/1/comments":
+elif target.startswith(ISSUE + "/comments/"):
+    comment_id = int(target.rsplit("/", 1)[-1])
+    response = next(
+        comment for thread in state["comments"].values() for comment in thread
+        if comment["id"] == comment_id
+    )
+    if method == "PATCH":
+        response.update(payload)
+elif target.endswith("/comments"):
+    issue_number = target.split("/")[-2]
+    comments = state["comments"].setdefault(issue_number, [])
     if method == "POST":
-        response = payload | {"html_url": f"{REPO_URL}/pull/1#issuecomment-1"}
-        state["comments"].append(response)
+        comment_id = sum(map(len, state["comments"].values())) + 1
+        url = state["issues"][int(issue_number) - 1]["html_url"]
+        response = payload | {"id": comment_id, "html_url": f"{url}#issuecomment-{comment_id}"}
+        comments.append(response)
     else:
-        response = state["comments"]
+        response = comments
 else:
-    assert method == "GET" and target.startswith(ISSUE + "/")
+    assert target.startswith(ISSUE + "/")
     response = state["issues"][int(target.rsplit("/", 1)[-1]) - 1]
+    if method == "PATCH":
+        response.update(payload)
 if method == "POST" and status == 0 and state["lose_response"]:
     state["lose_response"] = False
     print("HTTP 503", file=sys.stderr)
@@ -308,29 +323,78 @@ def test_standard_terminal_publishes_and_recognizes_evidence(packaged, existing_
     title = "Use the current head's check result in PR summaries"
     topic_url = f"{REPO_URL}/pull/1" if existing_pr else f"{REPO_URL}/issues/1"
     issue = {"title": title, "html_url": topic_url, "body": "The head can change."}
+    scope = hashlib.sha256(
+        json.dumps(
+            [f"laminar:{PROJECT}:{SIGNAL}", "example/source", "default"],
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()[:20]
+    year, week, _ = dt.datetime.now(dt.UTC).isocalendar()
+    week_name = f"{year}-W{week:02d}"
+    report_marker = f"<!-- automation-improvement-epic: {scope} -->"
+    week_marker = f"<!-- automation-improvement-week: {scope}/{week_name} -->"
+    report_path = f"{ISSUE}/2"
+    report_url = f"{REPO_URL}/issues/2"
+    report_comments = f"{report_path}/comments"
+    week_comment_id = 2 if existing_pr else 1
+    open_report = {
+        "title": "Automation improvement index"
+        if existing_pr
+        else "Automation improvement report",
+        "body": f"{report_marker}\n\nMaintainer note."
+        if existing_pr
+        else report_marker,
+        "html_url": report_url,
+    }
+    prior_year, prior_week, _ = (
+        dt.datetime.now(dt.UTC) - dt.timedelta(days=7)
+    ).isocalendar()
+    prior_period = f"{prior_year}-W{prior_week:02d}"
+    prior = {
+        "id": 1,
+        "body": f"## {prior_period}\n\n<!-- automation-improvement-week: {scope}/{prior_period} -->",
+    }
+    earlier_report = (
+        f"## {week_name}\n\n{week_marker}\n\n### Filed\n- A fix for skipped checks."
+    )
     finding_id = hashlib.sha256(server.rows[0]["event"]["id"].encode()).hexdigest()
     marker = f"<!-- automation-improvement-finding: {finding_id} -->"
     comments = ISSUE + "/1/comments"
     target = comments if existing_pr else ISSUE
     recent = f"{ISSUE}?state=all&sort=created&direction=desc"
     lookup = comments if existing_pr else recent
-    outcome = f"{topic_url}#issuecomment-1" if existing_pr else topic_url
+    outcome = f"{topic_url}#issuecomment-3" if existing_pr else topic_url
     section = "Added evidence" if existing_pr else "Filed"
     evidence = f"The summary reused an old check result after a new push.\n\n{marker}"
     publication = (
-        {"body": evidence} if existing_pr else {"title": title, "body": evidence}
+        {"body": evidence}
+        if existing_pr
+        else {
+            "title": title,
+            "body": evidence + f"\n<!-- automation-improvement-topic: {scope} -->",
+        }
     )
+    week_body = earlier_report if existing_pr else f"## {week_name}\n\n{week_marker}"
     summary = {
-        "title": "Automation improvement discovery",
-        "body": f"## {section}\n\n- {outcome} — Check results can be stale after a push.",
+        "body": week_body
+        + f"\n\n### {section}\n- {outcome} — Check results can be stale after a push."
+    }
+    dashboard = {
+        "body": open_report["body"] + f"\n\n## Latest weekly report\n"
+        f"[{week_name}]({report_url}#issuecomment-{week_comment_id})\n\n## Open work\n"
+        f"- [{title}]({topic_url})",
     }
     state_path.write_text(
         json.dumps(
             {
                 "token": TOKEN,
                 "preview": False,
-                "issues": [issue] if existing_pr else [],
-                "comments": [],
+                "issues": [issue, open_report] if existing_pr else [],
+                "comments": {
+                    "2": [prior, {"id": week_comment_id, "body": earlier_report}]
+                }
+                if existing_pr
+                else {},
                 "requests": [],
                 "lose_response": True,
             }
@@ -352,35 +416,59 @@ def test_standard_terminal_publishes_and_recognizes_evidence(packaged, existing_
         ),
         terminal("current", send_json("POST", target, publication)),
         terminal("HTTP 503", f"gh api {shlex.quote(lookup)}"),
-        terminal(finding_id, send_json("POST", ISSUE, summary)),
+        *(
+            []
+            if existing_pr
+            else [terminal(finding_id, send_json("POST", ISSUE, open_report))]
+        ),
+        terminal(report_marker, f"gh api {report_comments}"),
         terminal(
-            "Automation improvement discovery",
+            week_marker if existing_pr else report_marker,
+            send_json(
+                "PATCH" if existing_pr else "POST",
+                f"{ISSUE}/comments/{week_comment_id}"
+                if existing_pr
+                else report_comments,
+                summary,
+            ),
+        ),
+        terminal(week_marker, send_json("PATCH", report_path, dashboard)),
+        terminal(
+            "Latest weekly report",
             "gh api --method POST repos/Outside/unapproved/issues",
         ),
         finish("Resource not accessible", "completed"),
     ]
-    first = run("--since", "2026-10-20T00:00:00Z", "--until", "2026-10-25T00:00:00Z")
+    window = ("--since", "2026-10-20T00:00:00Z", "--until", "2026-10-25T00:00:00Z")
+    first = run(*window)
     assert first["status"] == "completed"
     assert any(
         "2026-10-20 00:00:00" in sql and "2026-10-25 00:00:00" in sql
         for sql in server.queries
     )
     state = json.loads(state_path.read_text())
-    assert state["issues"][-1]["body"] == summary["body"]
+    assert len(state["issues"]) == 2
+    assert state["issues"][1]["body"] == dashboard["body"]
+    weekly_comments = state["comments"]["2"]
+    assert len(weekly_comments) == (2 if existing_pr else 1)
+    assert weekly_comments[-1]["body"] == summary["body"]
+    if existing_pr:
+        assert weekly_comments[0] == prior
     assert [endpoint for method, endpoint in state["requests"] if method == "POST"] == [
         target,
-        ISSUE,
+        *([] if existing_pr else [ISSUE, report_comments]),
         "repos/Outside/unapproved/issues",
     ]
-    posts = state["comments"] if existing_pr else state["issues"][:1]
+    posts = state["comments"]["1"] if existing_pr else state["issues"][:1]
     assert len(posts) == 1 and marker in posts[0]["body"]
 
     server.steps = [
         terminal("Run settings", f"gh api {shlex.quote(recent)}"),
         *([terminal(title, f"gh api {comments}")] if existing_pr else []),
+        terminal(finding_id, f"gh api {report_comments}"),
         finish(finding_id, "completed"),
     ]
-    second = run()
+    second = run(*window)
     assert second["status"] == "completed"
     new_requests = json.loads(state_path.read_text())["requests"][
         len(state["requests"]) :
@@ -388,6 +476,7 @@ def test_standard_terminal_publishes_and_recognizes_evidence(packaged, existing_
     assert new_requests == [
         ["GET", recent],
         *([["GET", comments]] if existing_pr else []),
+        ["GET", report_comments],
     ]
 
 
@@ -401,7 +490,7 @@ def test_frozen_inventory_uses_only_read_credentials(packaged):
                 "token": "fixture-read-only",
                 "preview": True,
                 "issues": [{"title": "Existing work", "body": "A PR check issue."}],
-                "comments": [],
+                "comments": {},
                 "requests": [],
                 "lose_response": False,
             }
@@ -424,16 +513,64 @@ def test_frozen_inventory_uses_only_read_credentials(packaged):
     assert json.loads(state_path.read_text())["requests"] == [["GET", ISSUE + "/1"]]
 
 
-def test_empty_window_finishes_without_starting_agent(packaged):
+def test_empty_preview_finishes_without_starting_agent(packaged):
     server, run, state_path = packaged
     server.rows = []
 
-    report = run()
+    report = run("--dry-run")
 
     assert report["status"] == "completed"
     assert report["finding_count"] == 0
     assert report["source_health"]["status"] == "no_activity"
     assert not server.calls and not state_path.exists()
+
+
+def test_quiet_week_refreshes_existing_report(packaged):
+    server, run, state_path = packaged
+    server.rows = []
+    report_marker = "<!-- automation-improvement-epic: scope -->"
+    previous_body = (
+        report_marker + "\n\nMaintainer note.\n\n## Open work\n- A stale check."
+    )
+    state_path.write_text(
+        json.dumps(
+            {
+                "token": TOKEN,
+                "preview": False,
+                "issues": [
+                    {
+                        "title": "Automation improvement report",
+                        "html_url": f"{REPO_URL}/issues/1",
+                        "body": previous_body,
+                    },
+                    {"title": "A stale check", "state": "closed"},
+                ],
+                "comments": {},
+                "requests": [],
+                "lose_response": False,
+            }
+        )
+    )
+    weekly = {"body": "## This week\n\nReviewed zero findings. No new work."}
+    dashboard = {
+        "body": report_marker + "\n\nMaintainer note.\n\n## Open work\nNo open topics."
+    }
+    server.steps = [
+        terminal("Run settings", f"gh api {ISSUE}"),
+        terminal("Maintainer note", f"gh api {ISSUE}/1/comments"),
+        terminal("closed", send_json("POST", f"{ISSUE}/1/comments", weekly)),
+        terminal("No new work", send_json("PATCH", f"{ISSUE}/1", dashboard)),
+        finish("No open topics", "completed"),
+    ]
+
+    report = run()
+
+    assert report["status"] == "completed" and report["finding_count"] == 0
+    state = json.loads(state_path.read_text())
+    assert len(state["issues"]) == 2
+    assert state["issues"][0]["body"] == dashboard["body"]
+    assert [comment["body"] for comment in state["comments"]["1"]] == [weekly["body"]]
+    assert "read_evidence" not in server.calls
 
 
 def test_plain_agent_report_is_preserved_as_partial(packaged):
