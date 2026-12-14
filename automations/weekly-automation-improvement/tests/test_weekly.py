@@ -3,8 +3,6 @@ import json
 import uuid
 
 import pytest
-import triage_workflow as weekly
-import workflow_runtime
 from events import collect_events
 from test_support import SIGNAL, arguments, frozen
 
@@ -100,26 +98,6 @@ def test_configure_signal_rejects_invalid_percentage_without_network():
     for rate in (-1, 0, 96, 100, 101, 0.5, True):
         with pytest.raises(ValueError, match="integer percentage"):
             configure_rate(None, "", SIGNAL, rate)
-
-
-@pytest.mark.parametrize(
-    "name,value",
-    [
-        ("triage_agent_profile", "not/a/profile"),
-        ("work_scope", "anywhere"),
-        ("work_scope", None),
-        ("isolated_validation", "false"),
-        ("repositories", []),
-    ],
-)
-def test_invalid_top_level_config_fails_before_access(name, value, monkeypatch):
-    monkeypatch.setattr(
-        workflow_runtime,
-        "load_environment",
-        lambda c: pytest.fail("access before validation"),
-    )
-    with pytest.raises(ValueError):
-        weekly.run({"repository": "Example/automation", name: value})
 
 
 def test_summary_collection_covers_all_events_without_loading_trajectories(tmp_path):

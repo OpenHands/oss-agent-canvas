@@ -1,71 +1,65 @@
 # Automation improvement discovery
 
-This standalone automation ranks persisted Laminar Flow-1 findings and publishes
-structured GitHub investigations. It runs Monday at 08:00 UTC and on demand.
-New topics carry `automation-improvement`, `improvement-topic`, `improvement-ready`
-and a P0–P3 label. Recurrences add a verified comment to selected open work. On
-managed topics, they also refresh the private evidence reference and preserve the
-issue brief and maintainer labels.
+The standard OpenHands agent turns persisted Laminar Flow-1 findings into
+GitHub investigation issues or comments on existing work. It runs Monday at
+08:00 UTC and on demand. The agent groups findings by mechanism, matches
+existing work, and prioritizes genuinely new topics. New issues follow the
+destination's own issue templates and conventions.
 
 ## Configure and run
 
 Copy [weekly.example.json](weekly.example.json) outside Git. Set the project,
-Signal, destination repository, model, and durable owner-only state directory.
-Use the worker setup script to install the supported OpenHands SDK. Give the
-GitHub identity issue and comment permissions and permission to apply the
-destination labels. Credentials are read from the owner-only file or the
-worker environment. The GitHub token also supports the configured native secret.
+Signal, and destination `repository`. List any additional eligible repositories
+in `repositories`. Supply model and Laminar credentials through the worker
+environment or the owner-only `credentials_file`.
+
+A saved `triage_agent_profile` selects the native model configuration. With the
+profile unset, the runner uses `triage_model` and `llm_base_url`. The
+`triage_agent` options configure iterations, latency and model response bounds.
+The top-level `max_run_seconds` and `max_inference_cost_usd` bound the run.
+
+For publication, supply a fresh GitHub App installation token as `GH_TOKEN`
+or through the configured `github_token_secret`. GitHub enforces repository
+access. For a schedule that needs to mint its token each run, configure
+`github_app` with `id`, `installation_id` and `private_key_secret`. That
+secret stores the App's signing key in the native agent server. The runner
+requests a token for the configured repositories under that installation.
+Grant the App issue write, pull-request read, and contents read access. The
+agent terminal receives the installation token. The launcher loads the
+Laminar and model credentials for evidence and inference separately.
 
 ```sh
 .venv/bin/python triage_workflow.py --config /private/config.json
-.venv/bin/python triage_workflow.py --config /private/config.json --input /private/inventory.json
+.venv/bin/python triage_workflow.py --config /private/config.json --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z
 .venv/bin/python triage_workflow.py --config /private/config.json --dry-run --limit 2
+.venv/bin/python triage_workflow.py --config /private/config.json --input /private/inventory.json
+.venv/bin/python triage_workflow.py --config /private/config.json --retry-decision OPERATION_ID
 ```
 
-- `work_scope` defaults to `customer_stack`. The destination and entries in
-  `repositories` form the repository allowlist. Recurrence targets must come from
-  that run's catalog and still be open and unlocked when written.
-- `--limit 1..3` caps evidence examples per topic. `finding_batch_size` controls
-  how many findings one ranking call considers. Topic membership can exceed the
-  example limit. Optional `since` and `until` bound live Signal collection.
-- Dry runs can spend inference and produce private reports. Use
-  `isolated_validation=true` with a fresh `state_dir` for publication testing in a
-  designated GitHub test repository. That run only matches its own managed topics.
-- A saved `triage_agent_profile` supplies the model configuration. Discovery
-  constructs its own read-only tool set and validates the structured result
-  before publishing.
+- `lookback_days` defaults to seven. Config or CLI `since` and `until` select
+  an exact window of up to 30 days. `population_limit` bounds source collection.
+- `finding_batch_size` caps the number of unhandled findings to review.
+  `--limit 1..3` controls how many representative findings a topic cites.
+- Frozen inventories run as previews. Use live collection for publication so
+  the agent can check whether findings are still current. Previews use public
+  read endpoints or the optional read-only `GH_READ_TOKEN` for private repos.
+- `isolated_validation=true` and a dedicated `ledger_namespace` give testing
+  its own GitHub history. Use a test repository and a token scoped to it.
+- `publication_attempts` and `ledger_history_days` control recovery and the
+  ledger lookback. `maintain_epic` controls the optional open-work index.
 
-## Evidence and recovery
+## Durable state and recovery
 
-Keep the state directory and its evidence paths together. The SQLite database
-records dispositions, pending decisions and confirmed receipts. The latest
-Signal observation continues to supersede older findings on replay.
-Reviewed findings are assigned to a publication, declined, or deferred. A
-deferred finding can get one scheduled reconsideration after seven days or wait
-for new evidence in its group. Unassigned and deferred payloads expire after 45
-days. Compact dispositions prevent unchanged replays. Published evidence stays
-at its referenced, content-addressed path.
+The weekly GitHub summary is the ledger. It records planned operations,
+confirmed receipts, and dispositions for findings that have no issue of their
+own. Topics and recurrence comments carry stable markers. The agent checks
+those markers after an uncertain write before deciding how to proceed. It can
+recover from a fresh workspace using GitHub and Laminar. Raw evidence stays in
+Laminar. The run workspace and prepared finding file are temporary.
 
-Each run writes a private `triage-report.json`. `source_health` records the
-collection window and Signal health. A window with attempts and zero completions
-reports `collection_incomplete`. Mixed windows can publish findings with
-verified evidence. An all-declined batch reports `no_action`.
-
-Publication retries per decision with backoff. Fresh findings stay eligible
-during retries. After the configured attempts or a permanent target error, the
-decision moves to `needs_attention`. Inspect the report and the matching
-`github-create-*.json` journal. An uncertain create is reconciled by its
-recorded ID or a time-bounded exact marker lookup. Restore missing labels or
-permissions before retrying the affected decision.
-
-```sh
-.venv/bin/python triage_workflow.py --config /private/config.json --retry-decision DECISION_ID
-```
-
-Keep the old state and create journals when upgrading. Reconcile any pending
-publication with the version that created it first. On the first new run, the
-workflow imports settled finding IDs and compatible backlog entries from the
-old state. Replace any previous `any_authorized` or `repair_scope` setting with
-the explicit allowlist.
+Schedule one publisher per ledger scope. For an older installation, reconcile
+its pending plans first and keep the original private state available if you
+need its history. Existing GitHub work and finding markers remain available
+to the new agent when it checks for previous work.
 
 [Workflow design](HOW_IT_WORKS.md)

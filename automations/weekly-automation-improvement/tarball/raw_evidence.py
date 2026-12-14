@@ -2,7 +2,7 @@ import json
 import uuid
 
 from attribution import conversation_ids, ownership
-from common import encode, redact, write_json
+from common import encode
 from laminar import META, SESSION
 
 
@@ -85,7 +85,7 @@ class EvidenceReader:
         "read_signal": {"event_id", "offset"},
     }
 
-    def __init__(self, client, automation_id, inventory, output, *, finding_id=None):
+    def __init__(self, client, automation_id, inventory, *, finding_id=None):
         self.client = client
         self.finding = None
         if finding_id is not None:
@@ -104,8 +104,6 @@ class EvidenceReader:
             str(uuid.UUID(automation_id)) if automation_id is not None else None
         )
         self.inventory = inventory
-        self.output = output
-        self.calls = 0
 
     def owner(self, trace_id):
         trace = str(uuid.UUID(trace_id))
@@ -126,7 +124,6 @@ class EvidenceReader:
         offset = arguments["offset"]
         if type(offset) is not int or not 0 <= offset <= 10_000_000:
             raise ValueError("Invalid evidence offset")
-        self.calls += 1
         if name == "search_runs":
             if arguments["classification"] not in ("negative", "non_negative", "all"):
                 raise ValueError("Invalid run classification")
@@ -207,9 +204,4 @@ class EvidenceReader:
                     if rows[0]["total_chars"] > offset + 12000
                     else None
                 }
-        result = redact(result)
-        write_json(
-            self.output / f"read-{self.calls:03d}.json",
-            {"tool": name, "arguments": arguments, "result": result},
-        )
         return result

@@ -15,12 +15,10 @@ readers = {}
 
 
 class DiscoveryReadAction(Action):
-    section: Literal[
-        "brief", "search", "work", "guidance", "finding", "runs", "spans", "span"
-    ]
+    section: Literal["finding", "current", "runs", "spans", "span"]
     reference: str = Field(
         max_length=200,
-        description="Work search words, work ref, automation ID for runs, or finding ref.",
+        description="Use the finding ref from findings.json or the automation ID for runs.",
     )
     offset: int = Field(ge=0, le=10_000_000, description="Page offset. Start at zero.")
     part: str = Field(
@@ -61,7 +59,7 @@ class DiscoveryReadExecutor(ToolExecutor):
 
 
 class DiscoveryReadTool(ToolDefinition[DiscoveryReadAction, DiscoveryReadObservation]):
-    name = "read_discovery"
+    name = "read_evidence"
 
     @classmethod
     def create(cls, conv_state=None, *, reader_id):
@@ -69,7 +67,7 @@ class DiscoveryReadTool(ToolDefinition[DiscoveryReadAction, DiscoveryReadObserva
             cls(
                 action_type=DiscoveryReadAction,
                 observation_type=DiscoveryReadObservation,
-                description="Read prepared findings, search existing work, read issue guidance, inspect source runs and spans. Use empty strings for unused reference, part and field.",
+                description="Read prepared findings, check current source revisions, and inspect scoped source runs and spans. Use empty strings for unused part and field.",
                 executor=DiscoveryReadExecutor(readers[reader_id]),
             )
         ]

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from common import encode, read_json
 from flow1 import signal_definition
 from laminar import Laminar
-from workflow_runtime import load_environment
+from workflow_runtime import load_credentials
 
 
 def configure_rate(client, project_id, signal_id, sample_rate):
@@ -63,9 +63,15 @@ def main():
     sampling.add_argument("--no-sampling", action="store_true")
     args = parser.parse_args()
     config = read_json(args.config)
-    load_environment(config)
+    credentials = load_credentials(config)
     result = configure_rate(
-        Laminar(SimpleNamespace(max_response_bytes=1_000_000)),
+        Laminar(
+            SimpleNamespace(
+                max_response_bytes=1_000_000,
+                base=config["laminar_base_url"],
+                key=credentials.get("LMNR_PROJECT_API_KEY"),
+            )
+        ),
         config["project_id"],
         config["signal_id"],
         args.sample_rate,

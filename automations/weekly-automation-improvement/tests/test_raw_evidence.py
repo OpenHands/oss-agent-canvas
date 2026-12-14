@@ -1,12 +1,7 @@
-import json
-import sys
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parents[1] / "tarball"))
 from raw_evidence import EvidenceReader, population
 
 OWNER = str(uuid.UUID(int=1))
@@ -15,7 +10,7 @@ SPAN = str(uuid.UUID(int=3))
 EVENT = str(uuid.UUID(int=4))
 
 
-def test_raw_evidence_requires_ownership_and_retains_paged_originals(tmp_path):
+def test_raw_evidence_requires_ownership_and_pages_originals():
     queries = []
 
     class Client:
@@ -31,7 +26,7 @@ def test_raw_evidence_requires_ownership_and_retains_paged_originals(tmp_path):
                 }
             ]
 
-    reader = EvidenceReader(Client(), OWNER, {}, tmp_path)
+    reader = EvidenceReader(Client(), OWNER, {})
     result = reader.execute(
         "read_trace",
         {"trace_id": TRACE, "span_id": SPAN, "field": "output", "offset": 12000},
@@ -39,7 +34,6 @@ def test_raw_evidence_requires_ownership_and_retains_paged_originals(tmp_path):
     assert result["next_offset"] == 24000
     assert result["content"] == "Original omitted detail"
     assert "substringUTF8(output,12001,12000)" in queries[-1]
-    assert json.loads((tmp_path / "read-001.json").read_text())["result"] == result
     reader.client.query = lambda sql: [{"automation_id": str(uuid.UUID(int=99))}]
     with pytest.raises(ValueError, match="outside this automation"):
         reader.execute("list_spans", {"trace_id": TRACE, "offset": 0})

@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 from contextlib import contextmanager
 from urllib.parse import quote
 
@@ -12,28 +13,49 @@ class AgentDeadline(BaseException):
 
 
 @contextmanager
-def ranking_environment():
-    names = (
-        "GH_TOKEN",
-        "GITHUB_TOKEN",
-        "LMNR_PROJECT_API_KEY",
-        "LMNR_SPAN_CONTEXT",
-        "OTEL_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "OPENHANDS_OBSERVABILITY_PARENT_SPAN_CONTEXT",
+def terminal_environment(workspace, token):
+    original = dict(os.environ)
+    previous_tempdir = tempfile.tempdir
+    keep = (
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "no_proxy",
+        "OPENHANDS_SUPPRESS_BANNER",
     )
-    previous = {name: os.environ.pop(name) for name in names if name in os.environ}
+    os.environ.clear()
+    os.environ.update({name: original[name] for name in keep if name in original})
+    os.environ.update(
+        GH_CONFIG_DIR=str(workspace / "gh-config"),
+        GH_HOST="github.com",
+        GH_PROMPT_DISABLED="1",
+        GH_NO_UPDATE_NOTIFIER="1",
+        LITELLM_LOCAL_MODEL_COST_MAP="True",
+        OTEL_SDK_DISABLED="true",
+        TMPDIR=str(workspace),
+    )
+    tempfile.tempdir = str(workspace)
+    if token:
+        os.environ["GH_TOKEN"] = token
     try:
         yield
     finally:
-        os.environ.update(previous)
+        tempfile.tempdir = previous_tempdir
+        os.environ.clear()
+        os.environ.update(original)
 
 
-def model_for(config, credentials, settings):
-    from openhands.sdk import LLM
-    from pydantic import SecretStr
-
+def model_config(config, credentials, settings):
     name = config.get("triage_agent_profile")
     if name:
         host = os.environ.get("AGENT_SERVER_URL", "")
@@ -55,25 +77,24 @@ def model_for(config, credentials, settings):
             "aws_session_token",
         ):
             register_secret(llm.get(field))
-        usage = LLM.model_fields
-        for field, value in (
-            ("telemetry", {}),
-            ("log_completions_to_file", False),
-            ("log_completions", False),
+        for field in (
+            "telemetry",
+            "log_completions",
+            "log_completions_to_file",
+            "log_completions_folder",
         ):
-            if field in usage:
-                llm[field] = value
-        return LLM.model_validate(llm)
+            llm.pop(field, None)
+        return llm
     key = credentials.get("LITELLM_API_KEY") or credentials.get("LLM_API_KEY")
     if not key:
-        raise ValueError("A ranking model credential is required")
-    return LLM(
-        model=config.get("triage_model", "openai/gpt-6-luna"),
-        base_url=config["llm_base_url"],
-        api_key=SecretStr(key),
-        reasoning_effort=settings.get("effort", "low"),
-        max_output_tokens=settings.get("max_output_tokens", 16384),
-        api_mode=settings.get("api_mode", "responses"),
-        num_retries=settings.get("num_retries", 1),
-        timeout=settings.get("llm_timeout", 180),
-    )
+        raise ValueError("A model credential is required")
+    return {
+        "model": config.get("triage_model", "openai/gpt-6-luna"),
+        "base_url": config["llm_base_url"],
+        "api_key": key,
+        "reasoning_effort": settings.get("effort", "low"),
+        "max_output_tokens": settings.get("max_output_tokens", 16384),
+        "api_mode": settings.get("api_mode", "responses"),
+        "num_retries": settings.get("num_retries", 1),
+        "timeout": settings.get("llm_timeout", 180),
+    }

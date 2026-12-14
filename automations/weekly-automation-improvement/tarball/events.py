@@ -6,10 +6,10 @@ from collections import Counter
 from pathlib import Path
 
 from attribution import ownership
-from common import encode, redact, timestamp
+from common import encode, timestamp
 from flow1 import definition_key, estimated_cost, signal_definition
 from laminar import META, SESSION, object_value
-from signal_history import latest_events
+from signal_runs import latest_events
 
 
 def signal_health(inventory):
@@ -38,17 +38,16 @@ def collect_events(client):
     until = timestamp(
         args.until or (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=10)).isoformat()
     )
-    since = timestamp(args.since or (until - dt.timedelta(days=7)).isoformat())
-    if not dt.timedelta(0) < until - since <= dt.timedelta(days=7):
-        raise ValueError("Choose a positive window of at most seven days")
+    since = timestamp(
+        args.since
+        or (until - dt.timedelta(days=getattr(args, "lookback_days", 7))).isoformat()
+    )
+    if not dt.timedelta(0) < until - since <= dt.timedelta(days=30):
+        raise ValueError("Choose a positive window of at most 30 days")
     identifier = str(uuid.UUID(args.signal_id))
     definition = signal_definition(
         client.request(client.base + "/v1/signals/" + identifier), args.project_id
     )
-    profile = client.request(
-        client.base + "/v1/llm-profiles/" + definition["llmProfileId"]
-    )
-    profile = {key: profile[key] for key in ("id", "provider", "config", "models")}
     definitions = {str(definition["version"]): definition}
     history = client.request(client.base + "/v1/signals/" + identifier + "/versions")
     for entry in history["versions"]:
@@ -75,7 +74,7 @@ def collect_events(client):
     )
     if len(rows) > args.population_limit:
         raise ValueError("Signal run window exceeds its population budget")
-    latest = latest_events(definition_key(definition), rows)
+    latest = latest_events(rows)
     attempts, observed = {}, {}
     for run in sorted(
         rows,
@@ -115,7 +114,6 @@ def collect_events(client):
         "analysis_backend": "flow1",
         "flow1_signal": definition,
         "flow1_definitions": definitions,
-        "flow1_profile": profile,
         "flow1_pricing": pricing,
         "window": {"since": since.isoformat(), "until": until.isoformat()},
         "selection": {
@@ -160,7 +158,7 @@ def collect_events(client):
     snapshot["run_owners"] = {}
     snapshot["events"] = collect_cards(client, snapshot, candidates)
     snapshot["collection_measurements"] = client.measurements
-    return redact(snapshot)
+    return snapshot
 
 
 def collect_cards(client, snapshot, candidates):

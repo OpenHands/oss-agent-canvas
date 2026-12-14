@@ -1,40 +1,271 @@
+import argparse
 import datetime as dt
+import hashlib
+import math
+import os
+import re
+import signal
+import sys
 import uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from discovery import run_discovery
+from agent_runtime import AgentDeadline, model_config, terminal_environment
+from budget import RunBudget
+from common import encode, read_json, redact, register_secret
 from finding_source import LaminarFindingSource
-from work_destination import GitHubWorkDestination
-from workflow_runtime import main as workflow_main
-from workflow_runtime import run as run_workflow
+from sources import github_token
+from workflow_runtime import callback, load_credentials
+
+ROOT = Path(__file__).parent
+REPOSITORY = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+FINISH_SCHEMA = {
+    "type": "object",
+    "required": ["status", "run_report"],
+    "additionalProperties": False,
+    "properties": {
+        "status": {"enum": ["completed", "partial", "blocked"]},
+        "run_report": {"type": "string", "maxLength": 12000},
+    },
+}
 
 
-def run_locked(config, state_dir, *, dry_run, limit, budget, credentials, retry=None):
+def settings_for(config, source, dry_run, limit, retry):
+    repository = config["repository"]
+    repositories = config.get("repositories", {})
+    if not isinstance(repositories, (dict, list)):
+        raise ValueError("repositories must list GitHub repositories")
+    names = [repository, *repositories]
+    if any(
+        not isinstance(name, str) or not re.fullmatch(REPOSITORY, name)
+        for name in names
+    ):
+        raise ValueError("Use owner/repository names for GitHub destinations")
+    if config.get("work_scope", "customer_stack") != "customer_stack":
+        raise ValueError("Use explicit repositories with customer_stack scope")
+    if type(limit) is not int or not 1 <= limit <= 3:
+        raise ValueError("Choose one to three representatives per topic")
+    if retry and (dry_run or not re.fullmatch(r"[a-f0-9]{16,64}", retry)):
+        raise ValueError(
+            "Use a ledger operation ID and publication mode to request a retry"
+        )
+    if profile := config.get("triage_agent_profile"):
+        if not isinstance(profile, str) or not re.fullmatch(r"[\w.-]+", profile):
+            raise ValueError("Use a saved OpenHands agent profile name")
+    for option, default, upper in (
+        ("lookback_days", 7, 30),
+        ("population_limit", 10_000, 10_000),
+        ("finding_batch_size", 60, 200),
+        ("publication_attempts", 3, 8),
+        ("ledger_history_days", 90, 365),
+    ):
+        value = config.get(option, default)
+        if type(value) is not int or not 1 <= value <= upper:
+            raise ValueError(f"{option} must be an integer from 1 to {upper}")
+    for option in ("isolated_validation", "maintain_epic"):
+        if option in config and type(config[option]) is not bool:
+            raise ValueError(f"{option} must be a boolean")
+    ledger_namespace = config.get(
+        "ledger_namespace",
+        "validation" if config.get("isolated_validation") else "default",
+    )
+    if not isinstance(ledger_namespace, str) or not re.fullmatch(
+        r"[\w.-]{1,60}", ledger_namespace
+    ):
+        raise ValueError("Invalid ledger_namespace")
+    scope = hashlib.sha256(
+        encode([source.key, repository.casefold(), ledger_namespace]).encode()
+    ).hexdigest()[:20]
     now = dt.datetime.now(dt.UTC)
-    output = (
-        state_dir
-        / "runs"
-        / (now.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8])
-    )
-    output.mkdir(parents=True, mode=0o700)
-    source = LaminarFindingSource(config, credentials)
-    destination = GitHubWorkDestination(config, state_dir, output)
-    return run_discovery(
-        config,
-        state_dir,
-        output,
-        source,
-        destination,
-        credentials,
-        budget,
-        dry_run=dry_run,
-        limit=limit,
-        retry=retry,
-    )
+    year, week, _ = now.isocalendar()
+    return {
+        "repository": repository,
+        "repositories": list(dict.fromkeys(names)),
+        "scope": scope,
+        "week": f"{year}-W{week:02d}",
+        "started_at": now.isoformat(),
+        "max_representatives_per_topic": limit,
+        "finding_batch_size": config.get("finding_batch_size", 60),
+        "publication_attempts": config.get("publication_attempts", 3),
+        "ledger_history_days": config.get("ledger_history_days", 90),
+        "maintain_epic": config.get("maintain_epic", True),
+        "isolated_validation": config.get("isolated_validation", False),
+        "preview": dry_run,
+        "retry_operation": retry,
+    }
 
 
 def run(config, *, dry_run=False, limit=3, retry=None):
-    return run_workflow(config, run_locked, dry_run=dry_run, limit=limit, retry=retry)
+    preview = dry_run or bool(config.get("input"))
+    budget = RunBudget(config)
+    credentials = load_credentials(config)
+    source = LaminarFindingSource(config, credentials)
+    settings = settings_for(config, source, preview, limit, retry)
+    evidence = source.collect()
+    if evidence["health"]["status"] == "incomplete":
+        return {
+            "status": "blocked",
+            "source_health": evidence["health"],
+            "summary": "The Signal window has attempts and no completions.",
+        }
+    token = (
+        os.environ.get("GH_READ_TOKEN")
+        if preview
+        else github_token(config, settings["repositories"])
+    )
+    if not preview and not token.startswith("ghs_"):
+        raise ValueError("Publication requires a seeded GitHub App installation token")
+    register_secret(token)
+    agent_settings = config.get("triage_agent", {})
+    llm = model_config(config, credentials, agent_settings)
+    with TemporaryDirectory(prefix="discovery-") as directory:
+        workspace = Path(directory)
+        (workspace / "findings.json").write_text(encode(evidence), encoding="utf-8")
+        with terminal_environment(workspace, token):
+            result = run_agent(
+                llm, source, settings, agent_settings, workspace, token, budget
+            )
+    if evidence["collection_errors"] and result["status"] == "completed":
+        result["status"] = "partial"
+    return redact(
+        result
+        | {
+            "source_health": evidence["health"],
+            "finding_count": len(evidence["findings"]),
+            "preview": preview,
+            "budget": budget.snapshot(),
+        }
+    )
+
+
+def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
+    from openhands.sdk import LLM, Conversation
+    from openhands.sdk.event import ActionEvent
+    from openhands.sdk.tool import Tool
+    from openhands.tools.preset.default import get_default_agent
+    from openhands.tools.terminal import TerminalTool
+    from triage_tools import DiscoveryReadTool, readers
+
+    reader_id = uuid.uuid4().hex
+    preset = get_default_agent(
+        llm=LLM.model_validate(llm),
+        cli_mode=True,
+        finish_tool_response_schema=FINISH_SCHEMA,
+    )
+    tools = [
+        Tool(name=tool.name, params={"terminal_type": "subprocess"})
+        if tool.name == TerminalTool.name
+        else tool
+        for tool in preset.tools
+        if tool.name != "task"
+    ]
+    agent = preset.model_copy(
+        update={
+            "tools": [
+                *tools,
+                Tool(name=DiscoveryReadTool.name, params={"reader_id": reader_id}),
+            ]
+        }
+    )
+    prompt = "\n\n".join(
+        [
+            (ROOT / name).read_text(encoding="utf-8")
+            for name in ("discovery.md", "github.md")
+        ]
+        + ["Run settings\n" + encode(settings)]
+    )
+    previous = signal.getsignal(signal.SIGALRM)
+    seconds = budget.timeout(agent_settings.get("max_run_seconds", 600))
+    if seconds <= 0:
+        raise TimeoutError("Discovery exceeded its run budget before starting")
+
+    def expired(signum, frame):
+        raise AgentDeadline()
+
+    readers[reader_id] = source.read
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(math.ceil(seconds))
+    finishes = []
+    conversation = None
+    try:
+        conversation = Conversation(
+            agent=agent,
+            workspace=str(workspace),
+            visualizer=None,
+            max_iteration_per_run=agent_settings.get("max_iterations", 40),
+            secrets={"GH_TOKEN": token} if token else {},
+            callbacks=[
+                lambda event: (
+                    finishes.append(event)
+                    if isinstance(event, ActionEvent) and event.tool_name == "finish"
+                    else None
+                )
+            ],
+        )
+        conversation.max_budget_per_run = budget.maximum_cost
+        conversation.send_message(prompt)
+        conversation.run()
+        if conversation.state.execution_status.value.upper() != "FINISHED":
+            raise ValueError("Discovery agent did not finish")
+        result = agent.tools_map["finish"].parse_last_response(finishes)
+        if result is None:
+            raise ValueError("Discovery agent did not report a run outcome")
+        return result
+    except AgentDeadline:
+        raise TimeoutError("Discovery exceeded its run budget") from None
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+        del readers[reader_id]
+        if conversation is not None:
+            try:
+                cost = conversation.conversation_stats.get_combined_metrics().accumulated_cost
+            except (AttributeError, RuntimeError, ValueError):
+                cost = None
+            budget.record(cost)
+            conversation.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=os.environ.get(
+            "AUTOMATION_CONFIG_PATH",
+            str(Path.home() / ".config/automation-improvement/config.json"),
+        ),
+    )
+    parser.add_argument("--input", type=Path, help="Preview a frozen Laminar inventory")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Review and preview with read-only GitHub access",
+    )
+    parser.add_argument("--since", help="Override the start of the analysis window")
+    parser.add_argument("--until", help="Override the end of the analysis window")
+    parser.add_argument("--limit", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument(
+        "--retry-decision", help="Reconcile a specific operation in the GitHub ledger"
+    )
+    args = parser.parse_args()
+    try:
+        config = read_json(args.config)
+        for option in ("input", "since", "until"):
+            if value := getattr(args, option):
+                config[option] = str(value)
+        result = run(
+            config, dry_run=args.dry_run, limit=args.limit, retry=args.retry_decision
+        )
+        print(encode(result))
+    except Exception as error:
+        print(redact(str(error))[:600], file=sys.stderr)
+        callback("FAILED")
+        return 1
+    success = result["status"] == "completed"
+    callback("COMPLETED" if success else "FAILED")
+    return 0 if success else 1
 
 
 if __name__ == "__main__":
-    workflow_main(run)
+    raise SystemExit(main())

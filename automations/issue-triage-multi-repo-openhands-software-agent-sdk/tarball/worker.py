@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 
 from agent_conversation import AgentConversationDispatcher
 from github_client import GitHubRepository, run_repositories
@@ -152,14 +153,10 @@ class IssueTriage(GitHubRepository):
             label if isinstance(label, str) else label.get("name")
             for label in issue.get("labels", [])
         }
-        body = (issue.get("body") or "").lstrip()
-        if "automation-improvement" in labels or body.startswith(
-            (
-                "<!-- automation-improvement-backlog:",
-                "<!-- automation-improvement-epic:",
-                "<!-- automation-improvement-topic:",
-                "<!-- automation-improvement-triage:",
-            )
+        body = issue.get("body") or ""
+        if "automation-improvement" in labels or re.search(
+            r"(?m)^[ \t]*<!-- automation-improvement-(?:backlog|epic|topic|triage): [^\n]+ -->[ \t]*$",
+            body,
         ):
             return
         comments = self.gh_pages(f"/issues/{issue['number']}/comments")

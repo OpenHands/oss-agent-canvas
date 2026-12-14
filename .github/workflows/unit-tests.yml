@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install improvement workflow test dependencies
-        run: python -m pip install 'pytest>=8,<9' 'openhands-sdk==1.68.0'
+        run: python -m pip install 'pytest>=8,<9' 'openhands-sdk==1.68.0' 'openhands-tools==1.68.0'
       - name: Discover and run repository and automation tests
         env:
           SLACK_BOT_TOKEN: ci-test-placeholder

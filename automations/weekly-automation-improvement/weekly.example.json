@@ -7,7 +7,6 @@
   "repository": "OpenHands/oss-agent-canvas",
   "github_token_secret": "GITHUB_TOKEN",
   "credentials_file": "/private/automation-improvement/credentials.json",
-  "state_dir": "/private/automation-improvement/state",
   "triage_model": "openai/gpt-6-luna",
   "max_inference_cost_usd": 100,
   "max_run_seconds": 10800,
@@ -23,6 +22,7 @@
   "finding_batch_size": 60,
   "population_limit": 10000,
   "publication_attempts": 3,
-  "publication_retry_seconds": 3600,
-  "index_refresh_seconds": 86400
+  "lookback_days": 7,
+  "ledger_history_days": 90,
+  "maintain_epic": true
 }
