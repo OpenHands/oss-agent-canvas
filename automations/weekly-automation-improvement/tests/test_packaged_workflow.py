@@ -125,6 +125,18 @@ class Server(ThreadingHTTPServer):
                     "output_tokens_details": {"reasoning_tokens": 0},
                 },
             }
+        assistant = {
+            "role": "assistant",
+            "content": arguments if action is None else None,
+        }
+        if action is not None:
+            assistant["tool_calls"] = [
+                {
+                    "id": f"call_{identifier}",
+                    "type": "function",
+                    "function": {"name": action, "arguments": json.dumps(arguments)},
+                }
+            ]
         return {
             "id": f"chatcmpl-{identifier}",
             "object": "chat.completion",
@@ -133,21 +145,8 @@ class Server(ThreadingHTTPServer):
             "choices": [
                 {
                     "index": 0,
-                    "finish_reason": "tool_calls",
-                    "message": {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [
-                            {
-                                "id": f"call_{identifier}",
-                                "type": "function",
-                                "function": {
-                                    "name": action,
-                                    "arguments": json.dumps(arguments),
-                                },
-                            }
-                        ],
-                    },
+                    "finish_reason": "stop" if action is None else "tool_calls",
+                    "message": assistant,
                 }
             ],
             "usage": {"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60},
@@ -435,3 +434,15 @@ def test_empty_window_finishes_without_starting_agent(packaged):
     assert report["finding_count"] == 0
     assert report["source_health"]["status"] == "no_activity"
     assert not server.calls and not state_path.exists()
+
+
+def test_plain_agent_report_is_preserved_as_partial(packaged):
+    server, run, state_path = packaged
+    message = "I reviewed the finding and found that it was already recorded."
+    server.steps = [("Run settings", None, message)]
+
+    report = run("--dry-run", expected=1)
+
+    assert report["status"] == "partial"
+    assert report["run_report"] == message
+    assert not state_path.exists()

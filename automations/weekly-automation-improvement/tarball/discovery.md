@@ -18,7 +18,8 @@ If there are no eligible findings, finish without searching destinations.
 3. Rank genuinely new topics P0 to P3 by observed impact, confidence, and
    actionability. Use the ranking to decide what to file. Describe the observed
    failure, its impact, and a testable change. Include a concrete trigger or
-   error status when the evidence supports it and it is safe to share.
+   error status when the evidence supports it and it is safe to share. Keep
+   internal priorities in the run report unless the repository asks for them.
 
 Work on at most `finding_batch_size` findings per run. Use up to
 `max_representatives_per_topic` findings as examples in a topic, and identify
@@ -33,6 +34,7 @@ current source results. If the check fails or a finding was superseded, defer
 or decline it and continue.
 
 In preview mode, assess the snapshot as captured and reserve live freshness
-checks for publication. Do read-only work and report proposed outcomes through
-finish in `run_report`. Report partial when a publication remains uncertain or
-the evidence window failed in part, and blocked when you could not proceed.
+checks for publication. Do read-only work and report proposed outcomes.
+End every run by calling `finish` with a `status` and a `run_report`. Report
+partial when publication remains uncertain or evidence collection failed in
+part, and blocked when you could not proceed.

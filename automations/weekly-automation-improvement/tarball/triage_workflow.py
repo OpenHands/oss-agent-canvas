@@ -132,7 +132,8 @@ def review_findings(config, credentials, source, settings, evidence, budget):
 
 def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
     from openhands.sdk import LLM, Conversation
-    from openhands.sdk.event import ActionEvent
+    from openhands.sdk.event import ActionEvent, MessageEvent
+    from openhands.sdk.llm import TextContent
     from openhands.sdk.tool import Tool
     from openhands.tools.preset.default import get_default_agent
     from openhands.tools.terminal import TerminalTool
@@ -174,10 +175,23 @@ def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
     def expired(signum, frame):
         raise AgentDeadline()
 
+    finishes = []
+    last_message = ""
+
+    def capture_report(event):
+        nonlocal last_message
+        if isinstance(event, ActionEvent) and event.tool_name == "finish":
+            finishes.append(event)
+        elif isinstance(event, MessageEvent) and event.source == "agent":
+            last_message = "\n".join(
+                part.text
+                for part in event.llm_message.content
+                if isinstance(part, TextContent)
+            ).strip()
+
     readers[reader_id] = source.read
     signal.signal(signal.SIGALRM, expired)
     signal.alarm(math.ceil(seconds))
-    finishes = []
     conversation = None
     try:
         conversation = Conversation(
@@ -186,13 +200,7 @@ def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
             visualizer=None,
             max_iteration_per_run=agent_settings.get("max_iterations", 40),
             secrets={"GH_TOKEN": token} if token else {},
-            callbacks=[
-                lambda event: (
-                    finishes.append(event)
-                    if isinstance(event, ActionEvent) and event.tool_name == "finish"
-                    else None
-                )
-            ],
+            callbacks=[capture_report],
         )
         conversation.max_budget_per_run = budget.maximum_cost
         conversation.send_message(prompt)
@@ -200,6 +208,8 @@ def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
         if conversation.state.execution_status.value.upper() != "FINISHED":
             raise ValueError("Discovery agent did not finish")
         result = agent.tools_map["finish"].parse_last_response(finishes)
+        if result is None and last_message:
+            return {"status": "partial", "run_report": last_message[:12000]}
         if result is None:
             raise ValueError("Discovery agent did not report a run outcome")
         return result
