@@ -36,9 +36,10 @@ in its body. If none exists, create it. Use these Markdown sections as applicabl
 
 - `## Filed` lists new issues and why they matter.
 - `## Added evidence` links to comments and explains what they add.
-- `## Deferred` names topics that need more evidence and why.
+- `## Deferred` lists topics worth revisiting and the evidence they still need.
 
-Merge entries across runs and preserve maintainers' notes.
+Report recovered or dismissed findings in the run report. Merge summary
+entries across runs and preserve maintainers' notes.
 
 If `maintain_epic` is enabled and open work changed, update the index marked
 `<!-- automation-improvement-epic: SCOPE -->` with open issues and the latest
