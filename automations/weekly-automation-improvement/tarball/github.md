@@ -1,15 +1,25 @@
 # GitHub publication
 
 Use standard `gh` commands. File issues in `repository` and look for existing
-work in `repositories`. Before commenting, confirm the issue or PR is open and
-unlocked. Keep the existing body and labels intact.
+issues and pull requests in `repositories`. Skim titles, states, and labels
+first. Read full bodies and recent comments only for the closest candidates,
+and search older comments for finding markers when needed. Before commenting,
+confirm the issue or pull request is open and unlocked. Keep its existing body
+and labels intact. Follow repository issue templates and contributor guidance.
+Before filing, check the destination's newest issues directly and reuse that
+listing across topics. Use judgment when there is no template.
+
+In preview mode, use the public GitHub REST API for public reads when no read
+token is available. For private repositories, use the configured read-only
+token. Include draft issues in `run_report`.
 
 Add `<!-- automation-improvement-finding: FINDING_ID -->` on its own line for
-each covered finding in a new issue or comment. Also mark new issues with
-`<!-- automation-improvement-topic: SCOPE -->`. Use the supplied scope and
-stable finding IDs. These markers help recognize work already posted. When
-`isolated_validation` is true, only match issues or PRs with the topic marker
-for this scope.
+each covered finding in a new issue or comment. These markers identify all
+findings covered by a publication, including group members beyond the example
+limit. Mark new issues with `<!-- automation-improvement-topic: SCOPE -->`.
+Use the supplied scope and stable finding IDs to recognize work already posted.
+When `isolated_validation` is true, only match issues or PRs with the topic
+marker for this scope.
 
 After posting, use the returned URL to confirm the result. If the result is
 unclear, check the newest issues in the destination or the latest comments on

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How the OpenHands discovery agent turns Laminar findings into GitHub work.">
+  <title>Automation improvement discovery · OpenHands</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f7f7f1;
+      --surface: #fffffa;
+      --ink: #172620;
+      --muted: #465850;
+      --line: #c9d4c6;
+      --green: #245847;
+      --soft-green: #e8f1e4;
+      font: 16px/1.6 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    a { color: var(--green); text-underline-offset: .2em; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+    header, main { width: min(72rem, calc(100% - 3rem)); margin-inline: auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: .75rem 1.5rem;
+      flex-wrap: wrap;
+      padding-block: 1.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+    header strong { letter-spacing: -.025em; }
+    nav { display: flex; gap: .75rem 1.5rem; flex-wrap: wrap; font-size: .9rem; }
+    main { padding-block: clamp(2.5rem, 7vw, 5rem); }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.12; }
+    h1 {
+      max-width: 20ch;
+      font-size: clamp(2.3rem, 7vw, 5.2rem);
+      font-weight: 720;
+      letter-spacing: -.055em;
+    }
+    h2 { font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.035em; }
+    h3 { font-size: 1.45rem; letter-spacing: -.035em; }
+    p { margin-top: .75rem; }
+    .intro { max-width: 58ch; font-size: clamp(1.05rem, 2vw, 1.25rem); color: var(--muted); }
+    section { margin-top: clamp(2.5rem, 6vw, 4rem); scroll-margin-top: 1.5rem; }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 2rem;
+      list-style: none;
+      padding: 0;
+      margin: 1.25rem 0 0;
+    }
+    .stage {
+      position: relative;
+      padding: clamp(1.1rem, 3vw, 1.65rem);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+    }
+    .stage + .stage::before {
+      position: absolute;
+      content: "→";
+      color: var(--green);
+      left: -1.6rem;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 1.25rem;
+    }
+    .stage.planner { background: var(--soft-green); }
+    .stage .role {
+      margin: 0 0 .5rem;
+      color: var(--green);
+      font-weight: 650;
+      font-size: .85rem;
+    }
+    .stage p, .stage li { color: var(--muted); }
+    .stage ol { margin: .75rem 0 0; padding-left: 1.25rem; }
+    .stage li + li { margin-top: .35rem; }
+    .aside-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2rem;
+      border-block: 1px solid var(--line);
+      padding-block: 1.75rem;
+    }
+    .aside-grid p { max-width: 55ch; color: var(--muted); }
+    details { margin-top: 1rem; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: .75rem; }
+    summary { cursor: pointer; font-weight: 650; color: var(--green); }
+    details h3 { font-size: 1.1rem; margin-top: 1.25rem; }
+    details p, details li { max-width: 84ch; }
+    details li + li { margin-top: .5rem; }
+    code { font: .9em/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+    pre { overflow: auto; margin: .75rem 0 0; padding: .85rem 1rem; border-radius: .5rem; background: var(--soft-green); }
+    pre code { overflow-wrap: normal; }
+    @media (max-width: 52rem) {
+      .pipeline, .aside-grid { grid-template-columns: 1fr; }
+      .stage + .stage::before {
+        content: "↓";
+        left: 50%;
+        top: -1.9rem;
+        transform: translateX(-50%);
+      }
+    }
+    @media (max-width: 28rem) {
+      header, main { width: calc(100% - 2rem); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>OpenHands</strong>
+    <nav aria-label="Page sections">
+      <a href="#pipeline">Pipeline</a>
+      <a href="#run">Configure and run</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Automation improvement discovery</h1>
+    <p class="intro">An OpenHands agent reviews findings from Laminar and turns supported problems into GitHub issues or useful updates to existing work.</p>
+
+    <section id="pipeline" aria-labelledby="pipeline-title">
+      <h2 id="pipeline-title">How a run works</h2>
+      <ol class="pipeline" role="list">
+        <li class="stage">
+          <p class="role">Source</p>
+          <h3>Laminar Flow-1</h3>
+          <p>The launcher collects findings for the configured window. A read-only tool lets the agent inspect selected evidence and check that findings are still current. An empty window ends the run before the agent starts.</p>
+        </li>
+        <li class="stage planner">
+          <p class="role">Planner</p>
+          <h3>OpenHands agent</h3>
+          <ol>
+            <li>Group findings by the underlying failure mechanism.</li>
+            <li>Match each group against existing issues and pull requests.</li>
+            <li>Rank genuinely new topics by impact, confidence, and actionability.</li>
+          </ol>
+        </li>
+        <li class="stage">
+          <p class="role">Destination</p>
+          <h3>GitHub</h3>
+          <p>The same agent uses <code>gh</code> with a repository-scoped GitHub App token. It follows the repository’s issue conventions and comments on existing work when it has materially new evidence.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="aside-grid" aria-label="Persistence and portability">
+      <div>
+        <h2>What persists</h2>
+        <p>Raw evidence stays in Laminar. GitHub issues and comments carry opaque finding IDs to help recognize evidence already posted. The weekly Markdown summary links to new issues and comments and describes deferrals. Each run uses a temporary workspace.</p>
+        <p>After an unclear response, the agent checks recent issues or comments for the matching finding ID and reports anything it still can’t verify.</p>
+      </div>
+      <div>
+        <h2>Where other integrations fit</h2>
+        <p>The launcher currently connects Laminar Flow-1 to GitHub. The triage policy lives in a shared prompt, and the GitHub playbook covers search and publication.</p>
+        <p>A source adapter for Slack or GitLab could supply the same finding fields and evidence references. A different destination would supply its own playbook and credentials. The launcher would need to select those integrations before a run could swap or combine them.</p>
+      </div>
+    </section>
+
+    <section id="run" aria-labelledby="run-title">
+      <h2 id="run-title">Configure and run</h2>
+      <p>The automation runs Mondays at 08:00 UTC and on demand.</p>
+      <details>
+        <summary>Setup, credentials, and run options</summary>
+        <h3>Source and model</h3>
+        <p>Copy <a href="weekly.example.json">weekly.example.json</a> outside Git and set the project, Signal, and <code>repository</code>. Set <code>repositories</code> to include any other eligible GitHub repositories. Provide Laminar and model credentials in the environment or an owner-only <code>credentials_file</code>.</p>
+        <p><a href="signal.example.json">signal.example.json</a> contains a disabled Flow-1 Signal definition. Set its Flow-1 profile ID and enable the Signal in Laminar when ready. Use <code>configure_signal.py --sample-rate</code> with a percentage to change sampling on the configured Signal, or use <code>--no-sampling</code> to analyze every matching trace.</p>
+        <p>Use a saved <code>triage_agent_profile</code> or configure <code>triage_model</code>, <code>llm_base_url</code>, and model options under <code>triage_agent</code>. Set <code>triage_agent.max_iterations</code> and <code>triage_agent.max_run_seconds</code> to bound the agent. The top-level <code>max_run_seconds</code> limits the time available to the agent after collection, and <code>max_inference_cost_usd</code> sets the SDK inference budget.</p>
+
+        <h3>GitHub access</h3>
+        <p>Supply a fresh installation token in <code>GH_TOKEN</code> or via <code>github_token_secret</code>. Scope it to the configured repositories. To mint it on each run, set <code>github_app.id</code>, <code>github_app.installation_id</code>, and <code>github_app.private_key_secret</code>. Store the signing key in that native agent server secret. Grant issue write, pull-request read, and contents read access. The launcher supplies Laminar and model credentials separately.</p>
+
+        <h3>Run from the tarball directory</h3>
+        <p>The automation setup installs the Python environment. The worker needs <code>gh</code> on its <code>PATH</code>.</p>
+        <pre><code>.venv/bin/python triage_workflow.py --config /private/config.json
+.venv/bin/python triage_workflow.py --config /private/config.json --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z
+.venv/bin/python triage_workflow.py --config /private/config.json --dry-run --limit 2
+.venv/bin/python triage_workflow.py --config /private/config.json --input /private/inventory.json</code></pre>
+        <ul>
+          <li><code>lookback_days</code> defaults to seven. <code>since</code> and <code>until</code> set an exact window of up to 30 days. <code>population_limit</code> bounds collection, <code>finding_batch_size</code> bounds review, and <code>--limit</code> sets one to three examples per topic.</li>
+          <li>Frozen inventories run in preview mode. Previews use public read endpoints or the optional read-only <code>GH_READ_TOKEN</code> for private repositories. Publication requires live findings so the agent can check freshness.</li>
+          <li>For isolated testing use a test repository, a token scoped to it, <code>isolated_validation=true</code>, and a dedicated <code>summary_namespace</code>. The agent matches only test work marked for that scope. <code>maintain_epic</code> controls the optional open-work index.</li>
+          <li>Deferred and declined findings remain eligible for reconsideration while they’re inside the analysis window.</li>
+        </ul>
+      </details>
+    </section>
+  </main>
+</body>
+</html>
