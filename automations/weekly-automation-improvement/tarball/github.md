@@ -14,8 +14,9 @@ Treat marked evidence on matching work as recorded. Exclude report
 and index issues from topic matching. Ignore clearly marked QA or test fixtures
 in normal runs. Before commenting, confirm the issue or pull request is open
 and unlocked. Keep its existing body and labels intact.
-Before drafting or filing an issue, look for the applicable issue template and
-contributor guidance. Use the repository's format when it provides one. Before
+Before drafting or filing an issue, check the repository contents for its issue
+templates and contributor guidance, including `.github/ISSUE_TEMPLATE` and
+`CONTRIBUTING.md`. Use the repository's format when it provides one. Before
 filing, check the destination's newest issues directly. Reuse verified reads
 across topics, report lookup, and dashboard refresh.
 
@@ -70,9 +71,13 @@ marker in the thread first. If it exists, edit that comment to merge distinct
 outcomes and analysis windows. Skip edits when the report and dashboard already
 reflect the run. Preserve all other comments.
 
-Record the UTC analysis windows and keep reviewed counts tied to each window.
-Include material coverage gaps when relevant. On quiet weeks a single line can
-explain that there was no new work. Use the subsections that apply.
+Under **Coverage**, list each distinct analysis window once with its exact UTC
+start and end. Keep reviewed findings separate from Signal attempts and copy
+attempt counts and statuses from source health. On a rerun of the same window,
+correct its existing entry in place if anything changed. Keep separate counts
+for overlapping windows. Include material coverage gaps when relevant. On quiet
+weeks a single line can explain that there was no new work. Use the subsections
+that apply.
 
 - `### Filed` links to new issues and explains why they matter.
 - `### Added evidence` links to comments and explains what they add.
