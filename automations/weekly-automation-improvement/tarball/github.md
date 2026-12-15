@@ -44,7 +44,9 @@ and look for the exact marker. Record the existing URL when confirmed. If the
 read is inconclusive, stop work on that write and report partial. Continue
 with other topics. A later run can reconsider it through normal matching.
 
-Use a body file for long Markdown posts. Interrupt a stalled shell command
+Save every Markdown body to a file before creating or editing an issue or
+comment. Use `--body-file` or pass a JSON request file with `gh api --input`.
+Keep Markdown out of inline shell arguments. Interrupt a stalled shell command
 and check the destination for any completed write.
 
 ## Report thread
