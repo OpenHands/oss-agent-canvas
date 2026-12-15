@@ -310,9 +310,8 @@ def finish(expected, status):
         expected,
         "finish",
         {
-            "message": "Discovery complete.",
+            "message": "Reviewed workflow.",
             "status": status,
-            "run_report": "Reviewed workflow.",
         },
     )
 
@@ -577,6 +576,7 @@ def test_quiet_week_refreshes_existing_report(packaged):
     report = run()
 
     assert report["status"] == "completed" and report["finding_count"] == 0
+    assert report["run_report"] == "Reviewed workflow."
     state = json.loads(state_path.read_text())
     assert len(state["issues"]) == 2
     assert state["issues"][0]["body"] == dashboard["body"]

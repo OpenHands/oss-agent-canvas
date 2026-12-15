@@ -42,6 +42,6 @@ In preview mode, perform the same destination matching using read-only access
 and assess source evidence as captured. Record proposed outcomes. Reserve live
 freshness checks for publication.
 
-End every run by calling `finish` with a `status` and a `run_report`. Report
-partial when destination matching, publication verification, or evidence
-collection is incomplete, and blocked when you could not proceed.
+End every run by calling `finish` with a `status` and the full run report in
+`message`. Report partial when destination matching, publication verification,
+or evidence collection is incomplete, and blocked when you could not proceed.

@@ -21,11 +21,10 @@ ROOT = Path(__file__).parent
 REPOSITORY = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 FINISH_SCHEMA = {
     "type": "object",
-    "required": ["status", "run_report"],
+    "required": ["status"],
     "additionalProperties": False,
     "properties": {
         "status": {"enum": ["completed", "partial", "blocked"]},
-        "run_report": {"type": "string", "maxLength": 12000},
     },
 }
 
@@ -139,6 +138,7 @@ def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
     from openhands.sdk.event import ActionEvent, MessageEvent
     from openhands.sdk.llm import TextContent
     from openhands.sdk.tool import Tool
+    from openhands.sdk.tool.builtins.finish import FinishAction
     from openhands.tools.preset.default import get_default_agent
     from openhands.tools.terminal import TerminalTool
     from triage_tools import DiscoveryReadTool, readers
@@ -185,13 +185,13 @@ def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
     def expired(signum, frame):
         raise AgentDeadline()
 
-    finishes = []
+    finish = None
     last_message = ""
 
     def capture_report(event):
-        nonlocal last_message
-        if isinstance(event, ActionEvent) and event.tool_name == "finish":
-            finishes.append(event)
+        nonlocal finish, last_message
+        if isinstance(event, ActionEvent) and isinstance(event.action, FinishAction):
+            finish = event
         elif isinstance(event, MessageEvent) and event.source == "agent":
             last_message = "\n".join(
                 part.text
@@ -217,12 +217,14 @@ def run_agent(llm, source, settings, agent_settings, workspace, token, budget):
         conversation.run()
         if conversation.state.execution_status.value.upper() != "FINISHED":
             raise ValueError("Discovery agent did not finish")
-        result = agent.tools_map["finish"].parse_last_response(finishes)
-        if result is None and last_message:
+        if finish is not None:
+            result = agent.tools_map["finish"].parse_last_response([finish])
+            report = finish.action.message.strip()
+            if result is not None and report:
+                return result | {"run_report": report[:12000]}
+        if last_message:
             return {"status": "partial", "run_report": last_message[:12000]}
-        if result is None:
-            raise ValueError("Discovery agent did not report a run outcome")
-        return result
+        raise ValueError("Discovery agent did not report a run outcome")
     except AgentDeadline:
         raise TimeoutError("Discovery exceeded its run budget") from None
     finally:

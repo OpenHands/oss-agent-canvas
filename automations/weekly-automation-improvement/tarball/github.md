@@ -3,10 +3,11 @@
 Use standard `gh` commands. File issues in `repository` and look for existing
 issues and pull requests in `repositories`. Skim titles, states, and labels
 first. Read full bodies and recent comments only for the closest candidates.
-Before proposing a write, run exact finding-ID searches for at most
-`max_representatives_per_topic` findings per actionable mechanism. Use relevant
-issue bodies and comments to verify exact matches and check other group
-members. Treat marked evidence on matching work as recorded. Exclude report
+Match mechanisms before searching exact finding IDs. For topics where you
+intend to propose or make a write, check the exact IDs for at most
+`max_representatives_per_topic` findings per mechanism. Use relevant issue
+bodies and comments to verify exact matches and check other group members.
+Treat marked evidence on matching work as recorded. Exclude report
 and index issues from topic matching. Ignore clearly marked QA or test fixtures
 in normal runs. Before commenting, confirm the issue or pull request is open
 and unlocked. Keep its existing body and labels intact. Follow repository issue
@@ -16,10 +17,12 @@ and verified reads across topics, report lookup, and dashboard refresh. Use
 judgment when there is no template.
 
 In preview mode, `github_token_available` indicates whether to use `gh` with
-the read-only token. Otherwise use the public GitHub REST API. Check existing
-work before proposing a draft. If a necessary lookup fails, mark the draft as
-provisional and report partial. Include each draft issue's title and visible
-body in `run_report`. Refer to supporting findings by their short references.
+the read-only token. Otherwise use the public GitHub REST API. Use `python3`
+for Python scripts in the terminal. Skip report-thread lookup during previews.
+Check existing work before proposing a draft. If a necessary topic
+lookup fails, mark the draft as provisional and report partial. Include each
+draft issue's title and visible body in the finish message. Refer to supporting
+findings by their short references.
 
 Add `<!-- automation-improvement-finding: FINDING_ID -->` on its own line for
 each covered finding in a new issue or comment. These markers identify all

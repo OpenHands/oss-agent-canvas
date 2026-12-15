@@ -183,7 +183,7 @@
 .venv/bin/python triage_workflow.py --config /private/config.json --input /private/inventory.json</code></pre>
         <ul>
           <li><code>lookback_days</code> defaults to seven. <code>since</code> and <code>until</code> set an exact window of up to 30 days. <code>population_limit</code> bounds collection, <code>finding_batch_size</code> bounds review, and <code>--limit</code> sets one to three examples per topic.</li>
-          <li>Frozen inventories run in preview mode. Previews use public read endpoints or the optional read-only <code>GH_READ_TOKEN</code> for private repositories. Publication requires live findings so the agent can check freshness.</li>
+          <li>Frozen inventories run in preview mode. Previews match topics and show proposed drafts using public read endpoints or the optional read-only <code>GH_READ_TOKEN</code> for private repositories. The report thread is handled during publication. Publication requires live findings so the agent can check freshness.</li>
           <li>For isolated testing use a test repository, a token scoped to it, <code>isolated_validation=true</code>, and a dedicated <code>summary_namespace</code>. The agent matches only test work marked for that scope. <code>maintain_epic</code> controls the open-work index in the report issue’s description.</li>
           <li>Deferred and declined findings remain eligible for reconsideration while they’re inside the analysis window.</li>
         </ul>
