@@ -596,15 +596,22 @@ def test_weekly_edit_readback_keeps_earlier_coverage(packaged, edit_failure):
     endpoint = f"{ISSUE}/comments/1"
     report_marker = "<!-- automation-improvement-epic: scope -->"
     week_marker = "<!-- automation-improvement-week: scope/2026-W43 -->"
-    earlier = "2026-10-19T00:00:00Z to 2026-10-20T00:00:00Z"
-    current = "2026-10-19T00:00:00Z to 2026-10-21T00:00:00Z"
+    earlier = "2026-10-19T00:00:00Z | 2026-10-20T00:00:00Z"
+    current = "2026-10-19T00:00:00Z | 2026-10-21T00:00:00Z"
     history = (
         f"\n\n### Filed\n- [Evidence handling]({REPO_URL}/issues/2)"
         "\n\nMaintainer's note."
     )
-    header = f"## 2026-W43\n\n{week_marker}\n\n### Coverage"
-    original = f"{header}\n- {earlier}: 1 finding.{history}"
-    merged = f"{header}\n- {earlier}: 1 finding.\n- {current}: 0 findings.{history}"
+    header = (
+        f"## 2026-W43\n\n{week_marker}\n\n### Coverage\n\n"
+        "<!-- automation-improvement-coverage:start -->\n\n"
+        "| Start (UTC) | End (UTC) | Eligible findings | Signal attempts |\n"
+        "| --- | --- | ---: | --- |\n"
+    )
+    footer = f"\n<!-- automation-improvement-coverage:end -->{history}"
+    earlier_row = f"| {earlier} | 1 | 1 completed |\n"
+    original = f"{header}{earlier_row}{footer}"
+    merged = f"{header}{earlier_row}| {current} | 0 | 0 |\n{footer}"
     state_path.write_text(
         json.dumps(
             {
@@ -622,7 +629,7 @@ def test_weekly_edit_readback_keeps_earlier_coverage(packaged, edit_failure):
     edit = send_json("PATCH", endpoint, {"body": merged})
     read = f"gh api {endpoint}"
     server.steps = [
-        terminal("read the comment before retrying", read),
+        terminal("automation-improvement-coverage:start", read),
         terminal(earlier, edit),
         terminal("HTTP 503", read),
         *(

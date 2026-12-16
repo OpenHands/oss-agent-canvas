@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 import re
+import shutil
 import signal
 import sys
 import uuid
@@ -127,6 +128,13 @@ def review_findings(config, credentials, source, settings, budget):
     llm = model_config(config, credentials, agent_settings)
     with TemporaryDirectory(prefix="discovery-") as directory:
         workspace = Path(directory)
+        if not preview:
+            shutil.copyfile(
+                ROOT / "weekly_coverage.py", workspace / "weekly_coverage.py"
+            )
+            (workspace / "weekly-coverage-source.json").write_text(
+                encode(settings["source_snapshot"]), encoding="utf-8"
+            )
         with terminal_environment(workspace, token):
             return run_agent(
                 llm, source, settings, agent_settings, workspace, token, budget

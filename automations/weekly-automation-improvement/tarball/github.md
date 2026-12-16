@@ -73,17 +73,29 @@ marker in the thread first. Also reuse a comment with the matching week heading
 and an older scope-only marker when it identifies a single comment. Preserve
 all other comments.
 
-Under **Coverage**, list each distinct analysis window once with its exact UTC
-start and end. Two windows with the same start and different ends each keep
-their own row and counts. Use **Eligible findings** for the count from
-`source_snapshot.finding_count` in a new coverage entry. Copy Signal attempt
-counts from source health. On a rerun of the exact same window, correct its
-entry only if the underlying counts or material coverage gaps changed. Keep
-the existing labels and wording when the values are the same. On quiet weeks a
-single line can explain that there was no new work. Use the subsections that apply.
+Under `### Coverage`, put the coverage table between these exact markers. Use
+this layout for every week, including quiet weeks.
 
-- `### Filed` links to new issues and explains why they matter.
-- `### Added evidence` links to comments and explains what they add.
+```markdown
+<!-- automation-improvement-coverage:start -->
+
+| Start (UTC) | End (UTC) | Eligible findings | Signal attempts |
+| --- | --- | ---: | --- |
+| 2026-01-05T00:00:00Z | 2026-01-12T00:00:00Z | 2 | 3 completed, 1 failed |
+
+<!-- automation-improvement-coverage:end -->
+```
+
+Run `python3 weekly_coverage.py DRAFT.md RESULT.md` from the workspace before
+posting or editing a weekly comment. The formatter uses the collected source
+counts and the exact UTC start and end as the row key. It preserves earlier
+coverage and converts legacy entries with exact timestamps into rows. Keep
+coverage notes outside the marked table.
+
+- `### Filed` links to new issues and explains why they matter. Keep one entry
+  per URL.
+- `### Added evidence` links to comments and explains what they add. Keep one
+  entry per URL.
 - `### Follow-ups` describes topics worth revisiting and what evidence or action
   would move them forward.
 
@@ -91,22 +103,22 @@ When updating an existing weekly comment:
 
 1. Save its body with
    `gh api repos/OWNER/REPO/issues/comments/ID --jq .body > weekly-before.md`.
-   Copy it to `weekly-edit.md`. Append a coverage entry if the exact pair of
-   start and end timestamps is absent. Replace an entry only if both endpoints
-   match. Preserve existing **Filed** and **Added evidence** entries and
-   maintainer notes. Before each PATCH, including a retry, use `grep -Fx --`
-   to check that each other window's coverage lines and the lines that link
-   to earlier issues and evidence are still present in the candidate. Only send
-   the PATCH after these checks pass. Skip the edit if the exact window and
-   source counts are saved and there are no new publications or coverage gaps.
+   Use the comment ID as the only numeric component of that endpoint.
+   Use `python3 weekly_coverage.py weekly-before.md weekly-edit.md` to prepare
+   the updated body. Preserve the formatter's coverage section and earlier
+   coverage notes verbatim. Add new links in **Filed** or **Added evidence**
+   and preserve earlier links and maintainer notes. Use
+   `cmp -s weekly-before.md weekly-edit.md` to skip a weekly edit when the
+   body matches. If the formatter fails, report partial and preserve the saved
+   comment.
 2. Send `weekly-patch.json` with `gh api --method PATCH` and `--input`. Read
    the same comment by ID into `weekly-saved.json`. Compare the parsed `body`
    fields in these two JSON files after trimming trailing whitespace. On a
    timeout, send `C-c` with `is_input: true` before the read. On a 5xx or lost
    response, read the comment before retrying. If readback shows the complete
    merge, continue without another edit.
-3. If a successful readback shows an incomplete merge, merge into that latest
-   body, carry forward history from the original read, and retry once on the
+3. If a successful readback shows an incomplete merge, use the formatter on
+   that latest saved body, keep the original history, and retry once on the
    same comment. Read it again to verify. If you cannot read the comment by ID
    or confirm that both the current update and its history are saved, report
    partial and stop updating the report for this run.
