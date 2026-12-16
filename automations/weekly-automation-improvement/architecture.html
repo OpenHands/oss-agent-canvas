@@ -91,11 +91,14 @@
     .aside-grid p { max-width: 55ch; color: var(--muted); }
     details { margin-top: 1rem; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: .75rem; }
     summary { cursor: pointer; font-weight: 650; color: var(--green); }
-    details h3 { font-size: 1.1rem; margin-top: 1.25rem; }
-    details p, details li { max-width: 84ch; }
-    details li + li { margin-top: .5rem; }
+    details p { max-width: 84ch; }
     dt { font-weight: 650; }
     dd { margin: .25rem 0 1rem; max-width: 84ch; }
+    #run h3 { margin-top: 1.5rem; }
+    table { width: 100%; margin-top: 1.25rem; border-collapse: collapse; }
+    th, td { padding: .7rem .75rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    thead th { background: var(--soft-green); }
+    tbody th { width: 24%; font-weight: 650; }
     code { font: .9em/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
     pre { overflow: auto; margin: .75rem 0 0; padding: .85rem 1rem; border-radius: .5rem; background: var(--soft-green); }
     pre code { overflow-wrap: normal; }
@@ -187,30 +190,75 @@
 
     <section id="run" aria-labelledby="run-title">
       <h2 id="run-title">Configure and run</h2>
-      <p>The automation runs Mondays at 08:00 UTC and on demand.</p>
-      <details>
-        <summary>Setup, credentials, and run options</summary>
-        <h3>Source and model</h3>
-        <p>Copy <a href="weekly.example.json">weekly.example.json</a> outside Git and set the project, Signal, and <code>repository</code>. The primary repository receives new issues and the report thread. Use <code>repositories</code> to allow evidence comments in additional repositories, and <code>search_repositories</code> to include read-only matches. Provide Laminar and model credentials in the environment or an owner-only <code>credentials_file</code>.</p>
-        <p><a href="signal.example.json">signal.example.json</a> contains a disabled Flow-1 Signal definition. Set its Flow-1 profile ID, configure sampling, and enable the Signal in Laminar when ready.</p>
-        <p>Use a saved <code>triage_agent_profile</code> or configure <code>triage_model</code>, <code>llm_base_url</code>, and model options under <code>triage_agent</code>. Set <code>triage_agent.max_iterations</code> and <code>triage_agent.max_run_seconds</code> to bound the agent. The top-level <code>max_run_seconds</code> limits the time available to the agent after collection, and <code>max_inference_cost_usd</code> sets the SDK inference budget.</p>
+      <p>Start from <a href="weekly.example.json">weekly.example.json</a> and save your copy outside Git. Pass it using <code>--config</code> or set <code>AUTOMATION_CONFIG_PATH</code> for the automation.</p>
 
-        <h3>GitHub access</h3>
+      <h3 id="agent-profile">Agent profile</h3>
+      <p>Set <code>triage_agent_profile</code> to the name of a saved OpenHands agent profile. The workflow loads the profile’s linked model configuration. Add fields like these to your workflow JSON to choose the profile and set the agent’s iteration and time limits.</p>
+      <pre><code>{
+  "triage_agent_profile": "discovery-agent",
+  "triage_agent": {
+    "max_iterations": 40,
+    "max_run_seconds": 600
+  }
+}</code></pre>
+      <p>For direct model configuration, leave <code>triage_agent_profile</code> empty and set <code>triage_model</code> and <code>llm_base_url</code>. Under <code>triage_agent</code> you can also set reasoning <code>effort</code>, <code>max_output_tokens</code>, <code>api_mode</code>, <code>num_retries</code>, and <code>llm_timeout</code>.</p>
+
+      <table aria-label="Workflow configuration options">
+        <thead>
+          <tr><th scope="col">What you can change</th><th scope="col">Where to set it</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Schedule</th>
+            <td>Set the cron schedule and timezone in <a href="automation.yaml">automation.yaml</a>. The default is Mondays at 08:00 UTC. You can also run the workflow on demand.</td>
+          </tr>
+          <tr>
+            <th scope="row">Source</th>
+            <td>Choose the Laminar endpoint, project, and Flow-1 Signal with <code>laminar_base_url</code>, <code>project_id</code>, and <code>signal_id</code>. Signal sampling is configured in Laminar.</td>
+          </tr>
+          <tr>
+            <th scope="row">Analysis window</th>
+            <td>Set <code>lookback_days</code> from 1 to 30. The default is seven days, ending ten minutes before the run. Set <code>since</code> and <code>until</code> in JSON or pass <code>--since</code> and <code>--until</code> for an exact UTC window of up to 30 days.</td>
+          </tr>
+          <tr>
+            <th scope="row">Review size</th>
+            <td><code>population_limit</code> sets how many Signal run records a window can contain before collection stops with a budget error. <code>finding_batch_size</code> caps the batch sent to the agent. Defaults are 10,000 and 60, respectively. <code>--limit</code> selects one to three representative findings per topic.</td>
+          </tr>
+          <tr>
+            <th scope="row">Time and spend</th>
+            <td>The workflow subtracts collection time from <code>max_run_seconds</code> to determine how much time remains for the agent. <code>triage_agent.max_run_seconds</code> caps the agent phase, <code>triage_agent.max_iterations</code> caps its iterations per conversation run, and <code>max_inference_cost_usd</code> sets the SDK inference budget.</td>
+          </tr>
+          <tr>
+            <th scope="row">GitHub scope</th>
+            <td><code>repository</code> receives new issues and the report thread. <code>repositories</code> adds destinations for evidence comments. <code>search_repositories</code> adds repositories for read-only matching.</td>
+          </tr>
+          <tr>
+            <th scope="row">Weekly report</th>
+            <td><code>summary_namespace</code> selects a separate report thread for the same source and repository. <code>maintain_epic</code> controls the open-work index in the report issue’s description.</td>
+          </tr>
+          <tr>
+            <th scope="row">Preview and QA</th>
+            <td>Use <code>--dry-run</code> to preview live findings or <code>--input</code> to preview a frozen inventory. For test publication, use a test repository, a token scoped to it, and a dedicated <code>summary_namespace</code>. Set <code>isolated_validation</code> to <code>true</code> to match only work marked for that test scope.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <details>
+        <summary>Setup and credentials</summary>
+        <p><a href="signal.example.json">signal.example.json</a> contains a disabled Flow-1 Signal definition. Set its Flow-1 profile ID, configure sampling, and enable the Signal in Laminar when ready.</p>
+        <p>Provide <code>LMNR_PROJECT_API_KEY</code> and, for direct model configuration, <code>LITELLM_API_KEY</code> or <code>LLM_API_KEY</code> in the environment or an owner-only <code>credentials_file</code>.</p>
         <p>Supply a fresh GitHub App installation token in <code>GH_TOKEN</code> or via <code>github_token_secret</code>. The live agent can use that token directly, so scope the installation token to the publication repositories and the permissions required to file issues or comment. Set <code>GH_READ_TOKEN</code> for private search-only repositories and authenticated previews.</p>
         <p>The terminal runs with the automation worker’s filesystem permissions. Its environment excludes the Laminar and model credentials, while filesystem access follows the worker’s runtime isolation.</p>
+      </details>
 
-        <h3>Run from the tarball directory</h3>
+      <details>
+        <summary>Run from the tarball directory</summary>
         <p>The automation setup installs the Python environment. The worker needs <code>gh</code> on its <code>PATH</code>.</p>
         <pre><code>.venv/bin/python triage_workflow.py --config /private/config.json
-.venv/bin/python triage_workflow.py --config /private/config.json --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z
-.venv/bin/python triage_workflow.py --config /private/config.json --dry-run --limit 2
+.venv/bin/python triage_workflow.py --config /private/config.json \
+  --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z --dry-run --limit 2
 .venv/bin/python triage_workflow.py --config /private/config.json --input /private/inventory.json</code></pre>
-        <ul>
-          <li><code>lookback_days</code> defaults to seven. <code>since</code> and <code>until</code> set an exact window of up to 30 days. <code>population_limit</code> bounds collection, <code>finding_batch_size</code> bounds review, and <code>--limit</code> sets one to three examples per topic.</li>
-          <li>Frozen inventories run in preview mode. Previews match topics and show proposed drafts using public read endpoints or the optional read-only <code>GH_READ_TOKEN</code> for private repositories. The report thread is handled during publication. Publication requires live findings so the agent can check freshness.</li>
-          <li>For isolated testing use a test repository, a token scoped to it, <code>isolated_validation=true</code>, and a dedicated <code>summary_namespace</code>. The agent matches only test work marked for that scope. <code>maintain_epic</code> controls the open-work index in the report issue’s description.</li>
-          <li>Deferred and declined findings remain eligible for reconsideration while they’re inside the analysis window.</li>
-        </ul>
+        <p>Previews match topics and show proposed drafts. Publication uses live findings so the agent can check freshness. Deferred and declined findings remain eligible while they’re inside the analysis window.</p>
       </details>
     </section>
   </main>
