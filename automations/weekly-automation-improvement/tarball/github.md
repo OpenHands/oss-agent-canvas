@@ -94,16 +94,16 @@ When updating an existing weekly comment:
    Copy it to `weekly-edit.md`. Append a coverage entry if the exact pair of
    start and end timestamps is absent. Replace an entry only if both endpoints
    match. Preserve existing **Filed** and **Added evidence** entries and
-   maintainer notes. Run `diff -u weekly-before.md weekly-edit.md` in a separate
-   terminal call before sending. If the diff removes a different window or its
-   counts, restore that entry and check again. Skip the edit if the current
-   window, counts, and outcomes are already saved.
+   maintainer notes. Before each PATCH, including a retry, check the candidate
+   for each other window's original coverage lines with `grep -Fx`. Only send
+   the PATCH after these checks pass. Skip the edit if the current window,
+   counts, and outcomes are already saved.
 2. Send `weekly-patch.json` with `gh api --method PATCH` and `--input`. Read
    the same comment by ID into `weekly-saved.json`. Compare the parsed `body`
    fields in these two JSON files after trimming trailing whitespace. On a
-   timeout, stop the stalled command before the read. On a 5xx or lost response,
-   read the comment before retrying. If readback shows the complete merge,
-   continue without another edit.
+   timeout, send `C-c` with `is_input: true` before the read. On a 5xx or lost
+   response, read the comment before retrying. If readback shows the complete
+   merge, continue without another edit.
 3. If a successful readback shows an incomplete merge, merge into that latest
    body, carry forward history from the original read, and retry once on the
    same comment. Read it again to verify. If you cannot read the comment by ID
