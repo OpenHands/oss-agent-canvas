@@ -61,7 +61,12 @@ elif target.startswith(ISSUE + "/comments/"):
         if comment["id"] == comment_id
     )
     if method == "PATCH":
-        response.update(payload)
+        edit_failure = state.pop("edit_failure", None)
+        if edit_failure != "before":
+            response.update(payload)
+        if edit_failure:
+            print("HTTP 503", file=sys.stderr)
+            status = 1
 elif target.endswith("/comments"):
     issue_number = target.split("/")[-2]
     comments = state["comments"].setdefault(issue_number, [])
@@ -582,6 +587,67 @@ def test_quiet_week_refreshes_existing_report(packaged):
     assert state["issues"][0]["body"] == dashboard["body"]
     assert [comment["body"] for comment in state["comments"]["1"]] == [weekly["body"]]
     assert "read_evidence" not in server.calls
+
+
+@pytest.mark.parametrize("edit_failure", ["before", "after"])
+def test_weekly_edit_readback_keeps_earlier_coverage(packaged, edit_failure):
+    server, run, state_path = packaged
+    server.rows = []
+    endpoint = f"{ISSUE}/comments/1"
+    report_marker = "<!-- automation-improvement-epic: scope -->"
+    week_marker = "<!-- automation-improvement-week: scope/2026-W43 -->"
+    earlier = "2026-10-19T00:00:00Z to 2026-10-20T00:00:00Z"
+    current = "2026-10-19T00:00:00Z to 2026-10-21T00:00:00Z"
+    history = (
+        f"\n\n### Filed\n- [Evidence handling]({REPO_URL}/issues/2)"
+        "\n\nMaintainer's note."
+    )
+    header = f"## 2026-W43\n\n{week_marker}\n\n### Coverage"
+    original = f"{header}\n- {earlier}: 1 finding.{history}"
+    merged = f"{header}\n- {earlier}: 1 finding.\n- {current}: 0 findings.{history}"
+    state_path.write_text(
+        json.dumps(
+            {
+                "token": TOKEN,
+                "preview": False,
+                "issues": [{"body": report_marker, "html_url": f"{REPO_URL}/issues/1"}],
+                "comments": {"1": [{"id": 1, "body": original}]},
+                "requests": [],
+                "lose_response": False,
+                "edit_failure": edit_failure,
+            }
+        )
+    )
+
+    edit = send_json("PATCH", endpoint, {"body": merged})
+    read = f"gh api {endpoint}"
+    server.steps = [
+        terminal("read the comment before retrying", read),
+        terminal(earlier, edit),
+        terminal("HTTP 503", read),
+        *(
+            [terminal(earlier, edit), terminal(current, read)]
+            if edit_failure == "before"
+            else []
+        ),
+        finish("Evidence handling", "completed"),
+    ]
+    window = ("--since", "2026-10-19T00:00:00Z", "--until", "2026-10-21T00:00:00Z")
+    assert run(*window)["status"] == "completed"
+    state = json.loads(state_path.read_text())
+    assert state["comments"]["1"] == [{"id": 1, "body": merged}]
+    assert state["requests"] == [
+        ["GET", endpoint],
+        ["PATCH", endpoint],
+        ["GET", endpoint],
+        *([["PATCH", endpoint], ["GET", endpoint]] if edit_failure == "before" else []),
+    ]
+
+    server.steps = [terminal("Run settings", read), finish(current, "completed")]
+    assert run(*window)["status"] == "completed"
+    assert json.loads(state_path.read_text()) == state | {
+        "requests": [*state["requests"], ["GET", endpoint]]
+    }
 
 
 def test_plain_agent_report_is_preserved_as_partial(packaged):

@@ -69,23 +69,48 @@ links to check what changed.
 
 Post the weekly report as a comment on that issue. Use the `## WEEK` heading
 and `<!-- automation-improvement-week: SCOPE/WEEK -->`. Look for that exact
-marker in the thread first. If it exists, edit that comment to merge distinct
-outcomes and analysis windows. Skip edits when the report and dashboard already
-reflect the run. Preserve all other comments.
+marker in the thread first. Also reuse a comment with the matching week heading
+and an older scope-only marker when it identifies a single comment. Preserve
+all other comments.
 
 Under **Coverage**, list each distinct analysis window once with its exact UTC
-start and end. Keep reviewed findings separate from Signal attempts and copy
-attempt counts and statuses from source health. On a rerun of the same window,
-correct its existing entry in place if anything changed. Keep separate counts
-for overlapping windows. Include material coverage gaps when relevant. On quiet
-weeks a single line can explain that there was no new work. Use the subsections
-that apply.
+start and end. Two windows with the same start and different ends each keep
+their own row and counts. Keep reviewed findings separate from Signal attempts
+and copy attempt counts and statuses from source health. On a rerun of the exact
+same window, correct its existing entry in place if anything changed. Include
+material coverage gaps when relevant. On quiet weeks a single line can explain
+that there was no new work. Use the subsections that apply.
 
 - `### Filed` links to new issues and explains why they matter.
 - `### Added evidence` links to comments and explains what they add.
 - `### Follow-ups` describes topics worth revisiting and what evidence or action
   would move them forward.
 
-Verify the weekly comment before linking to it in the issue description. Keep
-recovered or dismissed findings in the run report. Use public-safe summaries
-and include private repository links only in private reports.
+When updating an existing weekly comment:
+
+1. Save its body with
+   `gh api repos/OWNER/REPO/issues/comments/ID --jq .body > weekly-before.md`.
+   Copy it to `weekly-edit.md`. Append a coverage entry if the exact pair of
+   start and end timestamps is absent. Replace an entry only if both endpoints
+   match. Preserve existing **Filed** and **Added evidence** entries and
+   maintainer notes. Run `diff -u weekly-before.md weekly-edit.md` in a separate
+   terminal call before sending. If the diff removes a different window or its
+   counts, restore that entry and check again. Skip the edit if the current
+   window, counts, and outcomes are already saved.
+2. Send the JSON body from a file with `gh api --method PATCH` and `--input`.
+   Read the same comment by ID and compare the saved body with the intended
+   merge. On a timeout, stop the stalled command before the read. On a 5xx or
+   lost response, read the comment before retrying. Ignore trailing whitespace
+   when comparing bodies. If readback shows the complete merge, continue
+   without another edit.
+3. If a successful readback shows an incomplete merge, merge into that latest
+   body, carry forward history from the original read, and retry once on the
+   same comment. Read it again to verify. If you cannot read the comment by ID
+   or confirm that both the current update and its history are saved, report
+   partial and stop updating the report for this run.
+
+Update the issue description only after the weekly comment is verified. Skip
+that edit too if the dashboard already reflects the run.
+
+Keep recovered or dismissed findings in the run report. Use public-safe
+summaries and include private repository links only in private reports.
