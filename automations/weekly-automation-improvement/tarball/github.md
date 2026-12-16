@@ -75,12 +75,12 @@ all other comments.
 
 Under **Coverage**, list each distinct analysis window once with its exact UTC
 start and end. Two windows with the same start and different ends each keep
-their own row and counts. For the current window, copy the eligible finding
-count from `source_snapshot.finding_count` and the Signal attempt counts from
-source health. Keep those counts separate from how many findings were reviewed
-or published. On a rerun of the exact same window, correct its entry only if
-the source counts or material coverage gaps changed. On quiet weeks a single
-line can explain that there was no new work. Use the subsections that apply.
+their own row and counts. Use **Eligible findings** for the count from
+`source_snapshot.finding_count` in a new coverage entry. Copy Signal attempt
+counts from source health. On a rerun of the exact same window, correct its
+entry only if the underlying counts or material coverage gaps changed. Keep
+the existing labels and wording when the values are the same. On quiet weeks a
+single line can explain that there was no new work. Use the subsections that apply.
 
 - `### Filed` links to new issues and explains why they matter.
 - `### Added evidence` links to comments and explains what they add.
@@ -94,10 +94,11 @@ When updating an existing weekly comment:
    Copy it to `weekly-edit.md`. Append a coverage entry if the exact pair of
    start and end timestamps is absent. Replace an entry only if both endpoints
    match. Preserve existing **Filed** and **Added evidence** entries and
-   maintainer notes. Before each PATCH, including a retry, check the candidate
-   for each other window's original coverage lines with `grep -Fx`. Only send
-   the PATCH after these checks pass. Skip the edit if the current window,
-   counts, and outcomes are already saved.
+   maintainer notes. Before each PATCH, including a retry, use `grep -Fx --`
+   to check that each other window's coverage lines and the lines that link
+   to earlier issues and evidence are still present in the candidate. Only send
+   the PATCH after these checks pass. Skip the edit if the exact window and
+   source counts are saved and there are no new publications or coverage gaps.
 2. Send `weekly-patch.json` with `gh api --method PATCH` and `--input`. Read
    the same comment by ID into `weekly-saved.json`. Compare the parsed `body`
    fields in these two JSON files after trimming trailing whitespace. On a
