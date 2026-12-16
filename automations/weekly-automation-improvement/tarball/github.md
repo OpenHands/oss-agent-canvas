@@ -105,12 +105,13 @@ When updating an existing weekly comment:
    `gh api repos/OWNER/REPO/issues/comments/ID --jq .body > weekly-before.md`.
    Use the comment ID as the only numeric component of that endpoint.
    Use `python3 weekly_coverage.py weekly-before.md weekly-edit.md` to prepare
-   the updated body. Preserve the formatter's coverage section and earlier
-   coverage notes verbatim. Add new links in **Filed** or **Added evidence**
-   and preserve earlier links and maintainer notes. Use
-   `cmp -s weekly-before.md weekly-edit.md` to skip a weekly edit when the
-   body matches. If the formatter fails, report partial and preserve the saved
-   comment.
+   the updated body. Run `cmp -s weekly-before.md weekly-edit.md` before
+   drafting any prose. If the files match and this run published no new issue
+   or evidence comment, skip the weekly edit and put this run's observations
+   in the finish report. This rule also applies when replaying an older row.
+   Otherwise add new links in **Filed** or **Added evidence** and preserve the
+   formatter's coverage section, earlier links, and maintainer notes. If the
+   formatter fails, report partial and preserve the saved comment.
 2. Send `weekly-patch.json` with `gh api --method PATCH` and `--input`. Read
    the same comment by ID into `weekly-saved.json`. Compare the parsed `body`
    fields in these two JSON files after trimming trailing whitespace. On a
