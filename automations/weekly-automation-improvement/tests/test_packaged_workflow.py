@@ -13,7 +13,7 @@ from triage_workflow import run
 
 PACKAGE = Path(__file__).parents[1] / "tarball"
 OUTCOME = {
-    "url": "https://github.com/Example/source/issues/1",
+    "url": "https://work.example/topics/1",
     "summary": "Stale PR check.",
 }
 
@@ -56,32 +56,43 @@ def test_packaged_frozen_preview_finishes_without_credentials(tmp_path):
 
 
 @pytest.mark.parametrize("preview", [False, True])
-def test_workflow_passes_source_snapshot_and_verified_outcome_to_destination(
-    monkeypatch, preview
-):
+def test_workflow_accepts_an_independent_source_planner_and_destination(preview):
     snapshot = {
-        "source": "fixture",
+        "source": "combined fixture",
         "health": {"status": "healthy"},
-        "finding_count": 1,
-        "findings": [{"ref": "f1"}],
+        "finding_count": 2,
+        "findings": [{"ref": "f1"}, {"ref": "f2"}],
         "collection_errors": 0,
     }
-    source = SimpleNamespace(key="fixture", collect=lambda: snapshot)
-    result = {"status": "completed", "filed": [OUTCOME], "run_report": "Reviewed."}
-    runner = Mock(return_value=result)
-    report = Mock()
-    report.return_value.publish.return_value = (
-        "https://github.com/Example/source/issues/2#issuecomment-1"
+    source = SimpleNamespace(
+        key="combined fixture",
+        collect=lambda: snapshot,
+        current=Mock(return_value={"f2": True}),
     )
-    monkeypatch.setattr("triage_workflow.run_agent", runner)
-    monkeypatch.setattr("triage_workflow.WeeklyReport", report)
-    monkeypatch.setenv("GH_TOKEN", "ghs_fixture_token")
-    output = run(CONFIG, dry_run=preview, source=source)
+    result = {"status": "completed", "filed": [OUTCOME], "run_report": "Reviewed."}
+    destination = SimpleNamespace(
+        key="work.example/project",
+        prepare=Mock(),
+        publish=Mock(return_value="https://work.example/reports/1"),
+    )
 
-    assert runner.call_args.args[4] is snapshot
+    def planner(
+        config, credentials, actual_source, actual_destination, settings, batch, *_
+    ):
+        assert actual_source is source and actual_destination is destination
+        assert actual_source.current(["f2"]) == {"f2": True}
+        assert batch is snapshot and settings["preview"] == preview
+        return result
+
+    output = run(
+        {}, dry_run=preview, source=source, planner=planner, destination=destination
+    )
+
+    destination.prepare.assert_called_once_with(preview)
     assert output["status"] == "completed" and output["preview"] == preview
     if preview:
-        report.assert_not_called()
+        destination.publish.assert_not_called()
     else:
-        report.return_value.publish.assert_called_once_with(snapshot, result)
-        assert output["weekly_report"] == report.return_value.publish.return_value
+        _, published_batch, published_result = destination.publish.call_args.args
+        assert published_batch is snapshot and published_result == result
+        assert output["weekly_report"] == destination.publish.return_value

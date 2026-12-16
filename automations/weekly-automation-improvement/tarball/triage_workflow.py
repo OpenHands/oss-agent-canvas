@@ -9,27 +9,13 @@ import time
 from pathlib import Path
 from urllib.request import Request, build_opener
 
-from agent_runtime import github_token, load_credentials, run_agent
-from common import NoRedirect, encode, read_json, redact, register_secret
+from agent_runtime import load_credentials, run_agent
+from common import NoRedirect, PublicationError, encode, read_json, redact
 from finding_source import LaminarFindingSource
-from github_report import GitHub, ReportError, WeeklyReport
-
-REPOSITORY = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+from github_destination import GitHubDestination
 
 
-def settings_for(config, source, preview, limit):
-    repository = config["repository"]
-    repos = config.get("repositories", [])
-    search = config.get("search_repositories", [])
-    if not isinstance(repos, (dict, list)) or not isinstance(search, list):
-        raise ValueError("Repositories must list GitHub destinations")
-    if any(
-        not isinstance(repo, str) or not re.fullmatch(REPOSITORY, repo)
-        for repo in [repository, *repos, *search]
-    ):
-        raise ValueError("Use owner/repository names for GitHub destinations")
-    writable = list(dict.fromkeys([repository, *repos]))
-    searchable = list(dict.fromkeys([*writable, *search]))
+def settings_for(config, source, destination, preview, limit):
     if type(limit) is not int or not 1 <= limit <= 3:
         raise ValueError("Choose one to three representatives per topic")
     for option, default, upper in (
@@ -40,28 +26,24 @@ def settings_for(config, source, preview, limit):
         value = config.get(option, default)
         if type(value) is not int or not 1 <= value <= upper:
             raise ValueError(f"{option} must be an integer from 1 to {upper}")
-    for option in ("isolated_validation", "maintain_epic"):
-        if option in config and type(config[option]) is not bool:
-            raise ValueError(f"{option} must be a boolean")
+    isolated = config.get("isolated_validation", False)
+    if type(isolated) is not bool:
+        raise ValueError("isolated_validation must be a boolean")
     namespace = config.get(
         "summary_namespace",
-        "validation" if config.get("isolated_validation") else "default",
+        "validation" if isolated else "default",
     )
     if not isinstance(namespace, str) or not re.fullmatch(r"[\w.-]{1,60}", namespace):
         raise ValueError("Invalid summary namespace")
     scope = hashlib.sha256(
-        encode([source.key, repository.casefold(), namespace]).encode()
+        encode([source.key, destination.key, namespace]).encode()
     ).hexdigest()[:20]
     year, week, _ = dt.datetime.now(dt.UTC).isocalendar()
     return {
-        "repository": repository,
-        "repositories": writable,
-        "search_repositories": [repo for repo in searchable if repo not in writable],
         "scope": scope,
         "week": f"{year}-W{week:02d}",
         "max_representatives_per_topic": limit,
-        "maintain_epic": config.get("maintain_epic", True),
-        "isolated_validation": config.get("isolated_validation", False),
+        "isolated_validation": isolated,
         "preview": preview,
     }
 
@@ -72,12 +54,14 @@ def positive_number(name, value):
     return value
 
 
-def run(config, *, dry_run=False, limit=3, source=None):
+def run(config, *, dry_run=False, limit=3, source=None, planner=None, destination=None):
     started = time.monotonic()
     preview = dry_run or bool(config.get("input"))
     credentials = load_credentials(config)
     source = source if source is not None else LaminarFindingSource(config, credentials)
-    settings = settings_for(config, source, preview, limit)
+    destination = destination if destination is not None else GitHubDestination(config)
+    planner = planner if planner is not None else run_agent
+    settings = settings_for(config, source, destination, preview, limit)
     cost = positive_number(
         "max_inference_cost_usd", config.get("max_inference_cost_usd", 15)
     )
@@ -88,14 +72,10 @@ def run(config, *, dry_run=False, limit=3, source=None):
     if snapshot["health"]["status"] == "incomplete":
         result = {
             "status": "blocked",
-            "run_report": "Signal attempts had no completions.",
+            "run_report": "The finding source reported no completed analysis.",
         }
     else:
-        read_token = os.environ.get("GH_READ_TOKEN")
-        register_secret(read_token)
-        token = read_token if preview else github_token(config)
-        settings["github_token_available"] = bool(token)
-        settings["github_read_token_available"] = bool(read_token)
+        destination.prepare(preview)
         if snapshot["findings"]:
             agent_seconds = positive_number(
                 "triage_agent.max_run_seconds",
@@ -104,21 +84,20 @@ def run(config, *, dry_run=False, limit=3, source=None):
             remaining = min(agent_seconds, seconds - (time.monotonic() - started))
             if remaining <= 0:
                 raise TimeoutError("Discovery exceeded its run budget before starting")
-            result = run_agent(
+            result = planner(
                 config,
                 credentials,
                 source,
+                destination,
                 settings,
                 snapshot,
-                token,
-                read_token,
                 remaining,
                 cost,
             )
         if not preview and result["status"] != "blocked":
             try:
-                report = WeeklyReport(GitHub(token), settings).publish(snapshot, result)
-            except ReportError as error:
+                report = destination.publish(settings, snapshot, result)
+            except PublicationError as error:
                 result["status"] = "partial"
                 result["publication_error"] = str(error)
         if snapshot["collection_errors"] and result["status"] == "completed":

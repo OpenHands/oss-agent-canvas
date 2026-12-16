@@ -2,8 +2,9 @@ import datetime as dt
 import json
 import os
 import re
-from urllib.request import HTTPRedirectHandler
 from functools import lru_cache
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 SECRET = re.compile(
     r"(?P<protocol_marker><!-- triage-source:[a-f0-9]{64} -->)|"
@@ -93,6 +94,32 @@ def encode(value):
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class PublicationError(ValueError):
+    pass
+
+
+def native_request(path, *, expose_secrets=False):
+    base = os.environ.get("AGENT_SERVER_URL", "")
+    parsed = urlparse(base)
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")
+    ):
+        raise ValueError("Native service requires HTTPS or a loopback URL")
+    key = os.environ.get("OH_SESSION_API_KEYS_0") or os.environ.get("SESSION_API_KEY")
+    if not key:
+        raise ValueError("Native service session credential is unavailable")
+    headers = {"X-Session-API-Key": key}
+    if expose_secrets:
+        headers["X-Expose-Secrets"] = "plaintext"
+    with build_opener(NoRedirect()).open(
+        Request(base.rstrip("/") + path, headers=headers), timeout=30
+    ) as response:
+        raw = response.read(1_000_001)
+    if len(raw) > 1_000_000:
+        raise ValueError("Native response exceeds its byte budget")
+    return raw
 
 
 def read_json(path, limit=8_000_000):

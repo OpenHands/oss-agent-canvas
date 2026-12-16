@@ -8,8 +8,10 @@ public REST API when no token is available.
 
 Search the open and closed backlog for the specific failure or error in each
 configured repository before declaring a topic new. Use short, quoted queries
-with `gh search issues` and `gh search prs`. Defer a write if necessary
-matching is incomplete. Read the closest candidates and reuse relevant reads.
+with `gh search issues` and `gh search prs`. Omit `--state` to include open and
+closed results. Request compact results with `--json title,url,state,repository`
+and read the closest candidates in full. Reuse relevant reads. Defer a write
+if necessary matching is incomplete.
 Exclude discovery reports, indexes, and unrelated QA fixtures. When
 `isolated_validation` is true, consider only work with the topic marker for
 this scope.

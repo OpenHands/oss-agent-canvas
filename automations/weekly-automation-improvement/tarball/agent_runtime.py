@@ -1,16 +1,14 @@
 import json
 import math
 import os
-import re
 import signal
 import tempfile
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
-from urllib.parse import quote, urlparse
-from urllib.request import Request, build_opener
+from urllib.parse import quote
 
-from common import NoRedirect, encode, read_json, register_secret
+from common import encode, native_request, read_json, register_secret
 
 ROOT = Path(__file__).parent
 
@@ -56,43 +54,6 @@ def load_credentials(config):
     return credentials
 
 
-def native_request(path, *, expose_secrets=False):
-    base = os.environ.get("AGENT_SERVER_URL", "")
-    parsed = urlparse(base)
-    if parsed.scheme != "https" and not (
-        parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")
-    ):
-        raise ValueError("Native service requires HTTPS or a loopback URL")
-    key = os.environ.get("OH_SESSION_API_KEYS_0") or os.environ.get("SESSION_API_KEY")
-    if not key:
-        raise ValueError("Native service session credential is unavailable")
-    headers = {"X-Session-API-Key": key}
-    if expose_secrets:
-        headers["X-Expose-Secrets"] = "plaintext"
-    with build_opener(NoRedirect()).open(
-        Request(base.rstrip("/") + path, headers=headers), timeout=30
-    ) as response:
-        raw = response.read(1_000_001)
-    if len(raw) > 1_000_000:
-        raise ValueError("Native response exceeds its byte budget")
-    return raw
-
-
-def github_token(config):
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if not token:
-        name = config.get("github_token_secret", "GITHUB_TOKEN")
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+", name):
-            raise ValueError("Invalid native secret name")
-        token = native_request("/api/settings/secrets/" + name).decode().strip()
-    if not token.startswith("ghs_"):
-        raise ValueError(
-            "Supply a GitHub App installation token scoped to publication repositories"
-        )
-    register_secret(token)
-    return token
-
-
 def model_config(config, credentials, settings):
     name = config.get("triage_agent_profile")
     if name:
@@ -136,7 +97,7 @@ def model_config(config, credentials, settings):
 
 
 @contextmanager
-def terminal_environment(workspace, token, read_token=None):
+def terminal_environment(workspace, environment, secrets):
     original = dict(os.environ)
     previous_tempdir = tempfile.tempdir
     keep = (
@@ -158,19 +119,13 @@ def terminal_environment(workspace, token, read_token=None):
     os.environ.clear()
     os.environ.update({name: original[name] for name in keep if name in original})
     os.environ.update(
-        GH_CONFIG_DIR=str(workspace / "gh-config"),
-        GH_HOST="github.com",
-        GH_PROMPT_DISABLED="1",
-        GH_NO_UPDATE_NOTIFIER="1",
         LITELLM_LOCAL_MODEL_COST_MAP="True",
         OTEL_SDK_DISABLED="true",
         TMPDIR=str(workspace),
     )
     tempfile.tempdir = str(workspace)
-    if token:
-        os.environ["GH_TOKEN"] = token
-    if read_token:
-        os.environ["GH_READ_TOKEN"] = read_token
+    os.environ.update(environment)
+    os.environ.update(secrets)
     try:
         yield
     finally:
@@ -180,7 +135,7 @@ def terminal_environment(workspace, token, read_token=None):
 
 
 def run_agent(
-    config, credentials, source, settings, snapshot, token, read_token, timeout, budget
+    config, credentials, source, destination, settings, snapshot, timeout, budget
 ):
     from openhands.sdk import LLM, Conversation
     from openhands.sdk.event import ActionEvent, MessageEvent
@@ -214,11 +169,9 @@ def run_agent(
         )
         readers[reader_id] = source.current
     agent = preset.model_copy(update={"tools": tools})
-    prompt = "\n\n".join(
-        (ROOT / name).read_text(encoding="utf-8")
-        for name in ("discovery.md", "github.md")
-    )
-    prompt += "\n\nRun settings\n" + encode(settings)
+    discovery = (ROOT / "discovery.md").read_text(encoding="utf-8")
+    prompt = f"{discovery}\n\n{destination.instructions}\n\nRun settings\n"
+    prompt += encode(settings | destination.settings)
     finish = None
     last_message = ""
 
@@ -243,21 +196,16 @@ def run_agent(
             workspace = Path(directory)
             (workspace / "findings.json").write_text(encode(snapshot), encoding="utf-8")
             with (
-                terminal_environment(workspace, token, read_token),
+                terminal_environment(
+                    workspace, destination.environment(workspace), destination.secrets
+                ),
                 closing(
                     Conversation(
                         agent=agent,
                         workspace=directory,
                         visualizer=None,
                         max_iteration_per_run=agent_settings.get("max_iterations", 40),
-                        secrets={
-                            k: v
-                            for k, v in {
-                                "GH_TOKEN": token,
-                                "GH_READ_TOKEN": read_token,
-                            }.items()
-                            if v
-                        },
+                        secrets=destination.secrets,
                         callbacks=[capture_report],
                     )
                 ) as conversation,
@@ -265,6 +213,17 @@ def run_agent(
                 conversation.max_budget_per_run = budget
                 conversation.send_message(prompt)
                 conversation.run()
+                if (
+                    finish is None
+                    and last_message
+                    and conversation.state.execution_status.value.upper() == "FINISHED"
+                ):
+                    conversation.send_message(
+                        "Call finish now with the outcome you already established. "
+                        "Use empty filed and evidence lists if nothing was published. "
+                        "Make no further writes."
+                    )
+                    conversation.run()
                 if conversation.state.execution_status.value.upper() != "FINISHED":
                     raise ValueError("Discovery agent did not finish")
                 if finish is not None:

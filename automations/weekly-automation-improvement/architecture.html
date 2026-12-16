@@ -157,7 +157,7 @@
       </div>
       <div>
         <h2>Where other integrations fit</h2>
-        <p>A finding source supplies the window, source health, findings, and a freshness check. Discovery reads this snapshot and returns verified outcomes. A different destination can supply its own publication guidance and report writer.</p>
+        <p>The workflow accepts an independent source, planner, and destination. A source supplies a snapshot and freshness checks. One source can combine multiple inputs into that snapshot and route each freshness check to its origin. The planner uses destination-specific instructions to search and publish, then returns verified links. The destination supplies its own credentials, terminal settings, and report writer.</p>
       </div>
     </section>
 
@@ -172,7 +172,8 @@
         <p>Use a saved <code>triage_agent_profile</code> or configure <code>triage_model</code>, <code>llm_base_url</code>, and model options under <code>triage_agent</code>. Set <code>triage_agent.max_iterations</code> and <code>triage_agent.max_run_seconds</code> to bound the agent. The top-level <code>max_run_seconds</code> limits the time available to the agent after collection, and <code>max_inference_cost_usd</code> sets the SDK inference budget.</p>
 
         <h3>GitHub access</h3>
-        <p>Supply a fresh GitHub App installation token in <code>GH_TOKEN</code> or via <code>github_token_secret</code>. Scope it to the publication repositories. Set <code>GH_READ_TOKEN</code> for private search-only repositories and authenticated previews.</p>
+        <p>Supply a fresh GitHub App installation token in <code>GH_TOKEN</code> or via <code>github_token_secret</code>. The live agent can use that token directly, so scope the installation token to the publication repositories and the permissions required to file issues or comment. Set <code>GH_READ_TOKEN</code> for private search-only repositories and authenticated previews.</p>
+        <p>The terminal runs with the automation worker’s filesystem permissions. Its environment excludes the Laminar and model credentials, while filesystem access follows the worker’s runtime isolation.</p>
 
         <h3>Run from the tarball directory</h3>
         <p>The automation setup installs the Python environment. The worker needs <code>gh</code> on its <code>PATH</code>.</p>

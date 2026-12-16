@@ -4,7 +4,7 @@ import re
 import subprocess
 from urllib.parse import urlencode
 
-from common import redact
+from common import PublicationError, redact
 
 START = "<!-- automation-improvement-coverage:start -->"
 END = "<!-- automation-improvement-coverage:end -->"
@@ -19,7 +19,7 @@ LINK = re.compile(
 )
 
 
-class ReportError(ValueError):
+class ReportError(PublicationError):
     pass
 
 
