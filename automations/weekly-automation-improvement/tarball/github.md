@@ -98,12 +98,12 @@ When updating an existing weekly comment:
    terminal call before sending. If the diff removes a different window or its
    counts, restore that entry and check again. Skip the edit if the current
    window, counts, and outcomes are already saved.
-2. Send the JSON body from a file with `gh api --method PATCH` and `--input`.
-   Read the same comment by ID and compare the saved body with the intended
-   merge. On a timeout, stop the stalled command before the read. On a 5xx or
-   lost response, read the comment before retrying. Ignore trailing whitespace
-   when comparing bodies. If readback shows the complete merge, continue
-   without another edit.
+2. Send `weekly-patch.json` with `gh api --method PATCH` and `--input`. Read
+   the same comment by ID into `weekly-saved.json`. Compare the parsed `body`
+   fields in these two JSON files after trimming trailing whitespace. On a
+   timeout, stop the stalled command before the read. On a 5xx or lost response,
+   read the comment before retrying. If readback shows the complete merge,
+   continue without another edit.
 3. If a successful readback shows an incomplete merge, merge into that latest
    body, carry forward history from the original read, and retry once on the
    same comment. Read it again to verify. If you cannot read the comment by ID
