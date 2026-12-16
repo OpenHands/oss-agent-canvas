@@ -17,6 +17,7 @@
     "max_output_tokens": 16384
   },
   "repositories": [],
+  "search_repositories": [],
   "finding_batch_size": 60,
   "population_limit": 10000,
   "lookback_days": 7,

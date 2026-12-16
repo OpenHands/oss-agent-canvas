@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import os
 import re
+from urllib.request import HTTPRedirectHandler
 from functools import lru_cache
 
 SECRET = re.compile(
@@ -89,6 +90,11 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def read_json(path, limit=8_000_000):
     with path.open("rb") as stream:
         data = stream.read(limit + 1)
@@ -104,11 +110,3 @@ def timestamp(value):
         if result.tzinfo is None
         else result.astimezone(dt.UTC)
     )
-
-
-def page(text, offset, size=6000):
-    end = offset + size
-    return {
-        "content": text[offset:end],
-        "next_offset": end if end < len(text) else None,
-    }

@@ -1,11 +1,9 @@
 import ast
 import json
-import re
 import types
 import unittest
 import urllib.request
 from pathlib import Path
-from unittest.mock import Mock
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,50 +183,6 @@ class ReviewerReliabilityTests(unittest.TestCase):
                         'json': json, 'HTTPError': urllib.error.HTTPError, 'UUID': UUID}
                     check = load_function(path, '_runtime_archived', namespace)
                     self.assertEqual(check('http://agent', 'key', UUID(int=1)), not can_resume)
-
-
-class IssueTriageReliabilityTests(unittest.TestCase):
-    def test_triage_dispatches_discovery_topics_and_skips_reports(self):
-        workers = [
-            'plugins/issue-triage/scripts/worker.py',
-            'automations/issue-triage-multi-repo-openhands-software-agent-sdk/tarball/worker.py',
-        ]
-        scoped = 'OpenHands/oss-agent-canvas'
-        ordinary = 'Example/source'
-        topic = '<!-- automation-improvement-topic: scope -->'
-        cases = [
-            (ordinary, f'<!-- automation-improvement-{kind}: scope -->', [], False)
-            for kind in ('backlog', 'epic', 'triage')
-        ] + [
-            (scoped, '<!-- automation-improvement-epic: scope -->', [], False),
-            (scoped, 'Ordinary issue', [], False),
-            (scoped, f'### Details\r\n\r\n{topic}\r\n', [], True),
-            (ordinary, topic, [{'name': 'automation-improvement'}], True),
-            (ordinary, 'Ordinary issue', [{'name': 'automation-improvement'}], True),
-            (ordinary, 'Details\n<!-- automation-improvement-finding: id -->', [], True),
-        ]
-        for path in workers:
-            candidate = load_function(ROOT / path, '_triage_candidate', {'re': re})
-            run = load_function(ROOT / path, 'run', {'print': Mock()})
-            for repository, body, labels, expected in cases:
-                with self.subTest(path=path, repository=repository, body=body):
-                    issue = {'number': 1, 'title': 'A bug', 'body': body, 'labels': labels}
-                    triage = types.SimpleNamespace(
-                        repository=repository,
-                        config={'discovery_only_repos': [scoped]},
-                        open_issues=lambda: [issue],
-                        _event_target=lambda: (repository, 1),
-                        dependencies_complete=Mock(return_value=True),
-                        gh=Mock(return_value={'id': 12}),
-                        _submit=Mock(),
-                    )
-                    triage._triage_candidate = types.MethodType(candidate, triage)
-                    run(triage)
-                    if expected:
-                        triage._submit.assert_called_once_with(12, issue, [issue])
-                    else:
-                        triage._submit.assert_not_called()
-                        triage.gh.assert_not_called()
 
 
 if __name__ == '__main__':

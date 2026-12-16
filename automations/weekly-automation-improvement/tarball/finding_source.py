@@ -1,215 +1,298 @@
+import datetime as dt
 import hashlib
+import json
+import re
 import uuid
+from collections import Counter
 from pathlib import Path
-from types import SimpleNamespace
+from urllib.request import Request, build_opener
+from urllib.parse import urlparse
 
-from attribution import automation_ids, candidates, conversation_ids
-from common import encode, page, read_json, redact, timestamp
-from events import collect_events, signal_health
-from flow1 import definition_key, signal_definition
-from laminar import Laminar, object_value
-from raw_evidence import list_spans, population, read_span
-from signal_runs import latest_events
+from common import NoRedirect, encode, read_json, redact, timestamp
+
+IN_PROGRESS = ("PENDING", "PROCESSING")
+EMPTY_EVENT = str(uuid.UUID(int=0))
+URL = re.compile(r"https?://[^\s)>]+")
+
+
+def definition_key(definition):
+    keys = ("prompt", "structuredOutput", "model", "llmProfileId")
+    return tuple(definition.get(key) for key in keys)
+
+
+def latest_events(rows):
+    latest = {}
+    for row in rows:
+        event = row.get("event_id")
+        if row["status"] in IN_PROGRESS:
+            event = ""
+        elif row["status"] != "COMPLETED" or event in ("", EMPTY_EVENT):
+            event = None
+        trace = row["trace_id"]
+        observed = (timestamp(row["updated_at"]), row["run_id"], event)
+        previous = latest.get(trace)
+        if previous is None or observed[:2] > previous[:2]:
+            latest[trace] = observed
+        elif observed[:2] == previous[:2] and observed[2] != previous[2]:
+            if previous[2] == "":
+                latest[trace] = observed
+            elif observed[2] != "":
+                latest[trace] = (*observed[:2], None)
+    return {trace: value[2] for trace, value in latest.items()}
+
+
+def health(window, attempts, statuses):
+    if attempts is None or statuses is None:
+        status = "unknown"
+    elif not attempts:
+        status = "no_activity"
+    elif not statuses.get("COMPLETED"):
+        status = "incomplete"
+    else:
+        status = "healthy" if statuses["COMPLETED"] == attempts else "degraded"
+    return {
+        "window": window,
+        "attempts": attempts,
+        "statuses": statuses,
+        "status": status,
+    }
 
 
 class LaminarFindingSource:
     def __init__(self, config, credentials):
-        self.input = config.get("input")
-        self.options = SimpleNamespace(
-            project_id=str(uuid.UUID(config["project_id"])),
-            signal_id=str(uuid.UUID(config["signal_id"])),
-            since=config.get("since"),
-            until=config.get("until"),
-            lookback_days=config.get("lookback_days", 7),
-            max_response_bytes=8_000_000,
-            population_limit=config.get("population_limit", 10_000),
-            base=config["laminar_base_url"],
-            key=credentials.get("LMNR_PROJECT_API_KEY"),
-        )
-        self.client = None
-        self.rows = None
+        self.config = config
+        self.project = str(uuid.UUID(config["project_id"]))
+        self.signal = str(uuid.UUID(config["signal_id"]))
+        self.base = config["laminar_base_url"].rstrip("/")
+        self.token = credentials.get("LMNR_PROJECT_API_KEY")
+        self.records = {}
 
     @property
     def key(self):
-        return f"laminar:{self.options.project_id}:{self.options.signal_id}"
+        return f"laminar:{self.project}:{self.signal}"
+
+    def request(self, path, body=None):
+        parsed = urlparse(self.base)
+        if not self.token or not (
+            parsed.scheme == "https"
+            or parsed.scheme == "http"
+            and parsed.hostname in ("localhost", "127.0.0.1", "::1")
+        ):
+            raise ValueError("Set a Laminar credential and an HTTPS or loopback URL")
+        request = Request(
+            self.base + path,
+            data=encode(body).encode() if body is not None else None,
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "Content-Type": "application/json",
+            },
+        )
+        with build_opener(NoRedirect()).open(request, timeout=30) as response:
+            raw = response.read(8_000_001)
+        if len(raw) > 8_000_000:
+            raise ValueError("Laminar response exceeds its byte budget")
+        return json.loads(raw)
+
+    def query(self, sql):
+        return self.request("/v1/sql/query", {"query": sql})["data"]
+
+    def versions(self):
+        path = f"/v1/signals/{self.signal}"
+        definition = self.request(path)
+        if (
+            definition.get("id") != self.signal
+            or definition.get("projectId") != self.project
+            or definition.get("model") != "flow-1"
+            or not definition.get("llmProfileId")
+        ):
+            raise ValueError("Require a Flow-1 Signal in the configured project")
+        signature = definition_key(definition)
+        versions = {int(definition["version"])}
+        for entry in self.request(path + "/versions")["versions"]:
+            fields = dict(entry["definition"])
+            for key, alias in (
+                ("model", "llmModel"),
+                ("structuredOutput", "structuredOutputSchema"),
+            ):
+                if alias in fields:
+                    fields[key] = fields.pop(alias)
+            if definition_key(definition | fields) == signature:
+                versions.add(int(entry["version"]))
+        return versions
 
     def collect(self):
-        self.inventory = (
-            read_json(Path(self.input), 32_000_000)
-            if self.input
-            else collect_events(self._client())
+        if path := self.config.get("input"):
+            return self.frozen(Path(path))
+        until = timestamp(
+            self.config.get("until")
+            or dt.datetime.now(dt.UTC) - dt.timedelta(minutes=10)
         )
-        definition = signal_definition(
-            self.inventory["flow1_signal"], self.options.project_id
+        since = timestamp(
+            self.config.get("since")
+            or until - dt.timedelta(days=self.config.get("lookback_days", 7))
         )
-        if definition["id"] != self.options.signal_id:
-            raise ValueError("Frozen inventory belongs to a different Signal")
-        definition_hash = definition_key(definition)
-        records = self.inventory.get("events", [])
-        latest = latest_events(
-            [*self.inventory.get("latest_runs", []), *(row["run"] for row in records)]
+        if not dt.timedelta(0) < until - since <= dt.timedelta(days=30):
+            raise ValueError("Choose a positive window of at most 30 days")
+        window = {"since": since.isoformat(), "until": until.isoformat()}
+        versions = ",".join(map(str, sorted(self.versions())))
+        limit = self.config.get("population_limit", 10_000)
+        rows = self.query(
+            "SELECT signal_id,signal_version,run_id,trace_id,status,event_id,updated_at "
+            f"FROM signal_runs WHERE signal_id='{self.signal}' AND signal_version IN ({versions}) "
+            f"AND updated_at >= '{since:%Y-%m-%d %H:%M:%S}' AND updated_at < '{until:%Y-%m-%d %H:%M:%S}' "
+            f"ORDER BY updated_at,run_id LIMIT {limit + 1}"
         )
-        valid = []
-        for record in records:
-            event, run = record["event"], record["run"]
-            event_id = str(uuid.UUID(event["id"]))
-            uuid.UUID(event["trace_id"])
+        if len(rows) > limit:
+            raise ValueError("Signal run window exceeds its population budget")
+        observed = latest_events(rows)
+        attempts = {}
+        candidates = {}
+        for row in sorted(
+            rows,
+            key=lambda row: (
+                timestamp(row["updated_at"]),
+                row["status"] not in IN_PROGRESS,
+            ),
+        ):
+            attempts[row["run_id"]] = row["status"]
             if (
-                definition_key(record["definition"]) != definition_hash
-                or event["signal_id"] != self.options.signal_id
-                or run["status"] != "COMPLETED"
-                or run["event_id"] != event_id
+                row["status"] == "COMPLETED"
+                and row.get("event_id")
+                and observed[row["trace_id"]] == row["event_id"]
+            ):
+                candidates[str(uuid.UUID(row["event_id"]))] = row
+        events = []
+        identifiers = list(candidates)
+        for offset in range(0, len(identifiers), 100):
+            batch = identifiers[offset : offset + 100]
+            ids = ",".join(f"'{identifier}'" for identifier in batch)
+            events.extend(
+                self.query(
+                    "SELECT id,signal_id,signal_version,run_id,trace_id,payload,leaf_clusters "
+                    f"FROM signal_events WHERE signal_id='{self.signal}' AND id IN ({ids}) LIMIT {len(batch) + 1}"
+                )
+            )
+        snapshot_health = health(
+            window, len(attempts), dict(Counter(attempts.values()))
+        )
+        return self.snapshot(events, candidates, snapshot_health)
+
+    def frozen(self, path):
+        inventory = read_json(path, 32_000_000)
+        definition = inventory["flow1_signal"]
+        if definition["id"] != self.signal or definition["projectId"] != self.project:
+            raise ValueError("Frozen inventory belongs to a different Signal")
+        entries = inventory.get("events", [])
+        runs = [entry["run"] for entry in entries]
+        observed = latest_events([*inventory.get("latest_runs", []), *runs])
+        candidates = {
+            run["event_id"]: run
+            for run in runs
+            if run["status"] == "COMPLETED"
+            and run["event_id"]
+            and observed[run["trace_id"]] == run["event_id"]
+        }
+        summary = inventory.get("signal_run_summary") or {}
+        frozen_health = health(
+            inventory.get("window"), summary.get("attempts"), summary.get("statuses")
+        )
+        return self.snapshot(
+            [entry["event"] for entry in entries if entry["event"]["id"] in candidates],
+            candidates,
+            frozen_health,
+            len(inventory.get("collection_errors", [])),
+        )
+
+    def snapshot(self, events, candidates, snapshot_health, errors=0):
+        by_id = {}
+        for event in events:
+            by_id.setdefault(event["id"], []).append(event)
+        findings = []
+        eligible = 0
+        batch_size = self.config.get("finding_batch_size", 60)
+        self.records.clear()
+        for event_id, run in sorted(
+            candidates.items(),
+            key=lambda item: (timestamp(item[1]["updated_at"]), item[0]),
+        ):
+            matching = by_id.get(event_id, [])
+            if (
+                len(matching) != 1
+                or run.get("signal_id") != self.signal
                 or any(
-                    event[key] != run[key]
-                    for key in ("signal_id", "signal_version", "trace_id", "run_id")
+                    matching[0].get(key) != run.get(key)
+                    for key in ("signal_id", "signal_version", "run_id", "trace_id")
                 )
             ):
-                raise ValueError("Finding differs from its collected Signal run")
-            if latest[event["trace_id"]] == event_id:
-                valid.append(record)
-        valid.sort(
-            key=lambda row: (timestamp(row["run"]["updated_at"]), row["event"]["id"])
-        )
-        self.records = {f"f{index}": row for index, row in enumerate(valid, 1)}
+                errors += 1
+                continue
+            event = matching[0]
+            payload = event["payload"]
+            try:
+                payload = json.loads(payload) if isinstance(payload, str) else payload
+            except json.JSONDecodeError:
+                payload = None
+            if not isinstance(payload, dict) or not isinstance(
+                payload.get("summary"), str
+            ):
+                errors += 1
+                continue
+            eligible += 1
+            if len(findings) >= batch_size:
+                continue
+            ref = f"f{len(findings) + 1}"
+            self.records[ref] = run
+            findings.append(
+                {
+                    "ref": ref,
+                    "finding_id": hashlib.sha256(event_id.encode()).hexdigest(),
+                    "observed_at": run["updated_at"],
+                    "group_hint": str(
+                        min(
+                            event.get("leaf_clusters")
+                            or [str(payload.get("signature") or event_id)]
+                        )
+                    )[:160],
+                    **{
+                        key: URL.sub("[source link]", str(payload.get(key) or ""))[
+                            :limit
+                        ]
+                        for key, limit in (
+                            ("summary", 600),
+                            ("cause", 100),
+                            ("outcome", 100),
+                            ("recommendation", 800),
+                            ("evidence", 1200),
+                        )
+                    },
+                }
+            )
         return redact(
             {
                 "source": "Laminar Flow-1",
-                "health": signal_health(self.inventory),
-                "collection_errors": len(self.inventory.get("collection_errors", [])),
-                "attribution_warnings": len(
-                    self.inventory.get("attribution_warnings", [])
-                ),
-                "finding_count": len(self.records),
+                "health": snapshot_health,
+                "collection_errors": errors,
+                "finding_count": eligible,
+                "findings": findings,
             }
         )
 
-    def _card(self, reference, record):
-        event, run = record["event"], record["run"]
-        payload = object_value(event["payload"])
-        clusters = event.get("leaf_clusters") or []
-        group = min(clusters) if clusters else payload.get("signature") or event["id"]
+    def current(self, references):
         return {
-            "ref": reference,
-            "finding_id": hashlib.sha256(event["id"].encode()).hexdigest(),
-            "observed_at": run["updated_at"],
-            "group_hint": hashlib.sha256(str(group).encode()).hexdigest()[:16],
-            "severity": event.get("severity"),
-            "attribution": record.get(
-                "attribution_status",
-                "resolved" if record.get("owner") else "unresolved",
-            ),
-            "automations": automation_ids(record),
-            "automation_names": sorted(
-                {
-                    str(owner.get("automation_name") or "")[:120]
-                    for owner in candidates(record)
-                }
-                - {""}
-            ),
-            "conversations": [_alias(value) for value in conversation_ids(record)],
-            "trace": _alias(event["trace_id"]),
-            "summary": str(payload.get("summary", ""))[:400],
-            "outcome": str(payload.get("outcome", ""))[:200],
+            reference: self.is_current(self.records[reference])
+            for reference in references
         }
 
-    def _client(self):
-        if self.client is None:
-            self.client = Laminar(self.options)
-        return self.client
-
-    def read(self, section, reference, offset, part, field):
-        if type(offset) is not int or not 0 <= offset <= 10_000_000:
-            raise ValueError("Invalid evidence offset")
-        if section == "catalog":
-            end = min(offset + 8, len(self.records))
-            findings = []
-            for index in range(offset + 1, end + 1):
-                ref = f"f{index}"
-                card = self._card(ref, self.records[ref])
-                findings.append(
-                    {
-                        "ref": ref,
-                        "finding_id": card["finding_id"],
-                        "group_hint": card["group_hint"],
-                        "observed_at": card["observed_at"],
-                        "attribution": card["attribution"],
-                        "automation_names": card["automation_names"][:3],
-                        "summary": card["summary"],
-                        "outcome": card["outcome"],
-                    }
-                )
-            return {
-                "findings": findings,
-                "next_offset": end if end < len(self.records) else None,
-            }
-        if section == "finding":
-            record = self.records[reference]
-            payload = object_value(record["event"]["payload"])
-            detail = {
-                key: str(payload.get(key, ""))[:3000]
-                for key in (
-                    "summary",
-                    "cause",
-                    "outcome",
-                    "recommendation",
-                    "evidence",
-                )
-            }
-            return page(
-                encode({"finding": self._card(reference, record), **detail}), offset
-            )
-        origin = self.inventory.get("api_origin", self.options.base)
-        if origin.rstrip("/") != self.options.base.rstrip("/"):
-            raise ValueError(
-                "The live evidence endpoint differs from the frozen inventory"
-            )
-        if section == "runs":
-            allowed = {
-                owner for row in self.records.values() for owner in automation_ids(row)
-            }
-            if reference not in allowed:
-                raise ValueError("Select an automation in the prepared findings")
-            if self.rows is None:
-                self.rows = population(self._client(), self.inventory, allowed)
-            rows = [
-                {
-                    "trace": _alias(row["trace_id"]),
-                    "classification": row["classification"],
-                    "conversation": _alias(row["conversation_id"]),
-                }
-                for row in self.rows
-                if row["automation_id"] == reference
-                and (part in ("", "all") or row["classification"] == part)
-            ]
-            return {
-                "runs": rows[offset : offset + 20],
-                "next_offset": offset + 20 if len(rows) > offset + 20 else None,
-            }
-        record = self.records[reference]
-        if section == "current":
-            return {"current": self.is_current(record)}
-        trace = record["event"]["trace_id"]
-        if section == "spans":
-            return list_spans(self._client(), trace, offset)
-        if section == "span":
-            return read_span(self._client(), trace, part, field, offset)
-        raise ValueError("Unknown evidence section")
-
-    def is_current(self, record):
-        run = record["run"]
+    def is_current(self, run):
         trace = str(uuid.UUID(run["trace_id"]))
-        observed = timestamp(run["updated_at"]).strftime("%Y-%m-%d %H:%M:%S")
-        rows = self._client().query(
+        observed = timestamp(run["updated_at"])
+        rows = self.query(
             "SELECT trace_id,run_id,status,event_id,updated_at FROM signal_runs "
-            f"WHERE signal_id='{self.options.signal_id}' AND trace_id='{trace}' "
-            f"AND updated_at >= '{observed}' ORDER BY updated_at DESC LIMIT 101"
+            f"WHERE signal_id='{self.signal}' AND trace_id='{trace}' "
+            f"AND updated_at >= '{observed:%Y-%m-%d %H:%M:%S}' ORDER BY updated_at DESC LIMIT 101"
         )
         return (
             bool(rows)
             and len(rows) <= 100
             and latest_events(rows).get(trace) == run["event_id"]
         )
-
-
-def _alias(value):
-    return hashlib.sha256(value.encode()).hexdigest()[:16]

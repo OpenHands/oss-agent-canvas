@@ -1,163 +1,131 @@
-import copy
 import json
-import uuid
-from types import SimpleNamespace
+from uuid import UUID
 
-import pytest
-from events import collect_events
+from finding_source import LaminarFindingSource, latest_events
 
-PROJECT = str(uuid.UUID(int=1))
-SIGNAL = str(uuid.UUID(int=10))
+PROJECT = str(UUID(int=1))
+SIGNAL = str(UUID(int=10))
+SINCE = "2026-10-19T00:00:00Z"
+UNTIL = "2026-10-20T00:00:00Z"
+CONFIG = {
+    "project_id": PROJECT,
+    "signal_id": SIGNAL,
+    "laminar_base_url": "https://laminar.example",
+    "since": SINCE,
+    "until": UNTIL,
+    "repository": "Example/source",
+}
 
 
-def signal_definition():
+def definition():
     return {
         "id": SIGNAL,
         "projectId": PROJECT,
         "model": "flow-1",
-        "llmProfileId": str(uuid.UUID(int=13)),
-        "version": 1,
+        "llmProfileId": str(UUID(int=2)),
+        "version": 4,
+        "prompt": "Identify a failure.",
+        "structuredOutput": {"type": "object"},
     }
 
 
-def record(number=1, automation=1, conversation=None):
+def record(number, status="COMPLETED", version=4):
     event = {
-        "id": str(uuid.UUID(int=100 + number)),
-        "trace_id": str(uuid.UUID(int=200 + number)),
-        "run_id": str(uuid.UUID(int=300 + number)),
+        "id": str(UUID(int=100 + number)),
+        "trace_id": str(UUID(int=200 + number)),
+        "run_id": str(UUID(int=300 + number)),
         "signal_id": SIGNAL,
-        "signal_version": 1,
-        "severity": 1,
-        "leaf_clusters": [],
+        "signal_version": version,
         "payload": json.dumps(
             {
-                "summary": "Failure hidden",
-                "signature": "same problem",
-                "cause": "workflow",
-                "outcome": "unresolved",
+                "summary": "The check report reused old data.",
+                "evidence": "https://laminar.example/trace/raw",
+                "signature": "stale-status",
             }
         ),
     }
-    owner = {
-        "automation_id": str(uuid.UUID(int=400 + automation)),
-        "automation_name": "Automation " + str(automation),
-        "conversation_id": str(uuid.UUID(int=500 + (conversation or number))),
-        "run_id": str(uuid.UUID(int=600 + number)),
-        "trace_id": event["trace_id"],
-    }
     run = {
-        "signal_id": SIGNAL,
-        "signal_version": 1,
-        "status": "COMPLETED",
-        "updated_at": "2026-10-22T00:00:00Z",
-        "input_tokens": 100,
-        "output_tokens": 20,
+        key: event[key] for key in ("trace_id", "run_id", "signal_id", "signal_version")
+    }
+    run |= {
+        "status": status,
         "event_id": event["id"],
-        "trace_id": event["trace_id"],
-        "run_id": event["run_id"],
+        "updated_at": "2026-10-19T12:00:00Z",
     }
-    return {
-        "event": event,
-        "owner": owner,
-        "run": run,
-        "definition": signal_definition(),
-    }
+    return {"event": event, "run": run}
 
 
-def inventory(records):
-    return {
-        "flow1_signal": signal_definition(),
-        "events": copy.deepcopy(records),
-        "latest_runs": [item["run"] for item in records],
-        "signal_run_summary": {
-            "attempts": len(records),
-            "statuses": {"COMPLETED": len(records)},
+def test_collector_returns_bounded_redacted_findings_and_full_counts(monkeypatch):
+    entries = [record(1), record(2, version=3), record(3, "FAILED")]
+    source = LaminarFindingSource(CONFIG | {"finding_batch_size": 1}, {})
+    queries = []
+    requests = {
+        f"/v1/signals/{SIGNAL}": definition(),
+        f"/v1/signals/{SIGNAL}/versions": {
+            "versions": [
+                {"version": 3, "definition": {"llmModel": "flow-1"}},
+                {"version": 2, "definition": {"prompt": "Older policy."}},
+            ]
         },
-        "collection_errors": [],
     }
 
+    def query(sql):
+        queries.append(sql)
+        mode = sql.split(" FROM ", 1)[1]
+        if mode.startswith("signal_runs"):
+            return [entry["run"] for entry in entries]
+        assert mode.startswith("signal_events")
+        return [entry["event"] for entry in entries[:2]]
 
-@pytest.mark.parametrize(
-    "previous,rate,patch_count",
-    [(5, 50, 1), (50, 50, 0), (50, None, 1), (None, None, 0)],
-)
-def test_configure_signal_rate_only_and_idempotency(previous, rate, patch_count):
-    from configure_signal import configure_rate
+    monkeypatch.setattr(source, "request", requests.__getitem__)
+    monkeypatch.setattr(source, "query", query)
+    snapshot = source.collect()
 
-    definition = signal_definition() | {"sampleRate": previous, "disabled": False}
-
-    class Client:
-        base = "https://example.test"
-        patches = []
-
-        def request(self, url, body=None, method=None):
-            assert url == self.base + "/v1/signals/" + SIGNAL
-            if body is not None:
-                assert method == "PATCH" and body == {"sampleRate": rate}
-                self.patches.append(body)
-                definition.update(body)
-                definition["version"] += 1
-            return copy.deepcopy(definition)
-
-    client = Client()
-    result = configure_rate(client, definition["projectId"], SIGNAL, rate)
-    assert result["sample_rate"] == rate and result["disabled"] is False
-    assert len(client.patches) == patch_count
+    assert "signal_version IN (3,4)" in queries[0]
+    assert len(queries) == 2
+    assert snapshot["finding_count"] == 2
+    assert snapshot["health"]["statuses"] == {"COMPLETED": 2, "FAILED": 1}
+    assert [finding["ref"] for finding in snapshot["findings"]] == ["f1"]
+    assert snapshot["findings"][0]["evidence"] == "[source link]"
+    assert entries[0]["event"]["trace_id"] not in json.dumps(snapshot)
 
 
-def test_configure_signal_rejects_invalid_percentage_without_network():
-    from configure_signal import configure_rate
-
-    for rate in (-1, 0, 96, 100, 101, 0.5, True):
-        with pytest.raises(ValueError, match="integer percentage"):
-            configure_rate(None, "", SIGNAL, rate)
-
-
-def test_summary_collection_covers_all_events_without_loading_trajectories():
-    records = [record(1), record(2), record(3, automation=2), record(4)]
-    frame = inventory(records)
-    frame["flow1_signal"].update(
-        version=2, prompt="same detector", structuredOutput={"type": "object"}
+def test_current_and_frozen_sources_recognize_superseded_findings(
+    monkeypatch, tmp_path
+):
+    entry = record(1)
+    failure = entry["run"] | {"status": "FAILED", "updated_at": "2026-10-20T00:00:00Z"}
+    source = LaminarFindingSource(CONFIG, {})
+    snapshot = source.snapshot(
+        [entry["event"]], {entry["event"]["id"]: entry["run"]}, {}
     )
-    history = [
-        {
-            "version": 1,
-            "definition": {
-                "llmModel": "flow-1",
-                "structuredOutputSchema": {"type": "object"},
-            },
-        },
-        {"version": 3, "definition": {"llmModel": "other-model"}},
-    ]
+    monkeypatch.setattr(source, "query", lambda _: [failure, entry["run"]])
 
-    class Client:
-        args = SimpleNamespace(
-            project_id=PROJECT,
-            signal_id=SIGNAL,
-            since="2026-10-10T00:00:00Z",
-            until="2026-10-17T00:00:00Z",
-            population_limit=100,
+    assert snapshot["finding_count"] == 1
+    assert source.current(["f1"]) == {"f1": False}
+
+    path = tmp_path / "inventory.json"
+    path.write_text(
+        json.dumps(
+            {
+                "flow1_signal": definition(),
+                "events": [entry],
+                "latest_runs": [failure],
+                "window": {"since": SINCE, "until": UNTIL},
+            }
         )
-        base = "https://example.test"
+    )
+    assert (
+        LaminarFindingSource(CONFIG | {"input": str(path)}, {}).collect()["findings"]
+        == []
+    )
 
-        def request(self, url):
-            if url.endswith("/versions"):
-                return {"versions": history}
-            assert url == f"{self.base}/v1/signals/{SIGNAL}"
-            return frame["flow1_signal"]
 
-        def query(self, sql):
-            if "FROM signal_runs" in sql:
-                return [item["run"] for item in records]
-            if "FROM signal_events" in sql:
-                return [item["event"] for item in records]
-            if "FROM spans" in sql and "name='automation.conversation'" in sql:
-                return [item["owner"] for item in records]
-            pytest.fail(f"Unexpected collection query: {sql}")
-
-    result = collect_events(Client())
-    assert len(result["events"]) == 4
-    assert result["signal_run_summary"] == {"attempts": 4, "statuses": {"COMPLETED": 4}}
-    assert not result["collection_errors"]
-    assert set(result["flow1_definitions"]) == {"1", "2"}
-    assert all(item["definition"]["version"] == 1 for item in result["events"])
+def test_tied_progress_does_not_replace_a_completed_event():
+    run = record(1)["run"]
+    pending = run | {"status": "PROCESSING", "event_id": None}
+    assert (
+        latest_events([run, pending])
+        == latest_events([pending, run])
+        == {run["trace_id"]: run["event_id"]}
+    )

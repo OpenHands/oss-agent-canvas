@@ -129,7 +129,7 @@
         <li class="stage">
           <p class="role">Source</p>
           <h3>Laminar Flow-1</h3>
-          <p>The launcher collects findings for the configured window. The agent reads them in pages, inspects selected evidence, and checks that findings are still current before publishing.</p>
+          <p>The collector returns source health and a bounded snapshot of structured findings for the configured window. The agent checks that selected findings are still current before publishing.</p>
         </li>
         <li class="stage discovery">
           <p class="role">Discovery</p>
@@ -143,7 +143,7 @@
         <li class="stage">
           <p class="role">Destination</p>
           <h3>GitHub</h3>
-          <p>The same agent uses <code>gh</code> with a repository-scoped GitHub App token. It follows the repository’s issue conventions and comments on existing work when it has materially new evidence.</p>
+          <p>The agent files and comments on topics using the repository’s conventions. The report writer reads the agent’s verified publication links and updates the weekly comment.</p>
         </li>
       </ol>
       <p>The separate issue-triage workflow takes over priority, acceptance criteria, and readiness for newly filed topics in repositories where it is enabled.</p>
@@ -152,13 +152,12 @@
     <section class="aside-grid" aria-label="Persistence and portability">
       <div>
         <h2>One report thread per scope</h2>
-        <p>The report issue’s description shows the latest coverage and outcomes, links to the weekly update, and holds the open-work index. It stays current on quiet weeks too. Each weekly comment has a coverage table with one row per exact UTC window, followed by issues filed, evidence added, and follow-ups. A rerun updates an existing row only when its coverage changes.</p>
+        <p>The report issue links to the latest weekly update and can include an open-work index. Each weekly comment has a coverage table with one row per exact UTC window, followed by issues filed, evidence added, and follow-ups. The writer merges changes into the saved comment and skips identical updates.</p>
         <p>Finding IDs on issues and evidence comments help the agent recognize repeat evidence. Raw evidence stays in Laminar, and the workspace is temporary.</p>
       </div>
       <div>
         <h2>Where other integrations fit</h2>
-        <p>The launcher currently connects Laminar Flow-1 to GitHub. The discovery policy lives in a shared prompt, and the GitHub playbook covers search and publication.</p>
-        <p>A source adapter for Slack or GitLab could supply the same finding fields and evidence references. A different destination would supply its own playbook and credentials. The launcher would need to select those integrations before a run could swap or combine them.</p>
+        <p>A finding source supplies the window, source health, findings, and a freshness check. Discovery reads this snapshot and returns verified outcomes. A different destination can supply its own publication guidance and report writer.</p>
       </div>
     </section>
 
@@ -168,12 +167,12 @@
       <details>
         <summary>Setup, credentials, and run options</summary>
         <h3>Source and model</h3>
-        <p>Copy <a href="weekly.example.json">weekly.example.json</a> outside Git and set the project, Signal, and <code>repository</code>. Set <code>repositories</code> to include any other eligible GitHub repositories. Provide Laminar and model credentials in the environment or an owner-only <code>credentials_file</code>.</p>
-        <p><a href="signal.example.json">signal.example.json</a> contains a disabled Flow-1 Signal definition. Set its Flow-1 profile ID and enable the Signal in Laminar when ready. Use <code>configure_signal.py --sample-rate</code> with a percentage to change sampling on the configured Signal, or use <code>--no-sampling</code> to analyze every matching trace.</p>
+        <p>Copy <a href="weekly.example.json">weekly.example.json</a> outside Git and set the project, Signal, and <code>repository</code>. Use <code>repositories</code> for other publication destinations and <code>search_repositories</code> for additional read-only matching. Provide Laminar and model credentials in the environment or an owner-only <code>credentials_file</code>.</p>
+        <p><a href="signal.example.json">signal.example.json</a> contains a disabled Flow-1 Signal definition. Set its Flow-1 profile ID, configure sampling, and enable the Signal in Laminar when ready.</p>
         <p>Use a saved <code>triage_agent_profile</code> or configure <code>triage_model</code>, <code>llm_base_url</code>, and model options under <code>triage_agent</code>. Set <code>triage_agent.max_iterations</code> and <code>triage_agent.max_run_seconds</code> to bound the agent. The top-level <code>max_run_seconds</code> limits the time available to the agent after collection, and <code>max_inference_cost_usd</code> sets the SDK inference budget.</p>
 
         <h3>GitHub access</h3>
-        <p>Supply a fresh installation token in <code>GH_TOKEN</code> or via <code>github_token_secret</code>. Scope it to the configured repositories. To mint it on each run, set <code>github_app.id</code>, <code>github_app.installation_id</code>, and <code>github_app.private_key_secret</code>. Store the signing key in that native agent server secret. Grant issue write, pull-request read, and contents read access. The launcher supplies Laminar and model credentials separately.</p>
+        <p>Supply a fresh GitHub App installation token in <code>GH_TOKEN</code> or via <code>github_token_secret</code>. Scope it to the publication repositories. Set <code>GH_READ_TOKEN</code> for private search-only repositories and authenticated previews.</p>
 
         <h3>Run from the tarball directory</h3>
         <p>The automation setup installs the Python environment. The worker needs <code>gh</code> on its <code>PATH</code>.</p>
