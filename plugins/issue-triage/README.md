@@ -44,13 +44,19 @@ automation service reads:
 | `runtime.agent_profile.allowed_tools` | `terminal`, `file_editor`, `task_tracker`, `browser_tool_set` | The profile must enable all and only these. They are exactly what `factory-triage` enables. |
 | `runtime.agent_profile.allowed_secret_refs` | `GITHUB_TOKEN_ISSUE_TRIAGE` | The profile must expose all and only this secret; the worker loads it by name. |
 | `suggested_trigger` | `github-events` issue events | Used when the automation is created without an explicit trigger. |
-| `config_schema` | `repos`, `github_token_secret`, `base_branch` | Install-time knobs, validated and defaulted by the service before the run. |
+| `config_schema` | `repos`, `discovery_only_repos`, `github_token_secret`, `base_branch` | Install-time settings validated by the service. |
 
 `config_schema` carries the defaults the worker used to keep in a checked-in
 `config.json`, so the manifest is the single source of truth. At run time the
 service writes the validated config to `AUTOMATION_CONFIG_PATH`; the worker
 reads that first and falls back to the manifest's defaults when the scripts are
 run directly.
+
+The default trigger includes discovery topics from `OpenHands/oss-agent-canvas`.
+The worker also limits that repository to discovery topics during manual runs.
+Discovery report threads, older weekly summary issues, and index issues stay
+outside the triage queue. The triage credential needs issue write access in
+each configured repository.
 
 ## Creating the automation
 

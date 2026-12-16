@@ -6,7 +6,9 @@
     "OpenHands/automation",
     "OpenHands/enterprise",
     "OpenHands/saas-deploy",
-    "OpenHands/evaluation"
+    "OpenHands/evaluation",
+    "OpenHands/oss-agent-canvas"
   ],
+  "discovery_only_repos": ["OpenHands/oss-agent-canvas"],
   "github_token_secret": "GITHUB_TOKEN_ISSUE_TRIAGE"
 }

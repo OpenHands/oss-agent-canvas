@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 
 from agent_conversation import AgentConversationDispatcher
 from github_client import GitHubRepository, run_repositories
@@ -29,6 +30,18 @@ def author_body(body):
 
 class IssueTriage(GitHubRepository):
     name = "github-issue-triage"
+
+    def _triage_candidate(self, issue):
+        markers = re.findall(
+            r"(?m)^[ \t]*<!-- automation-improvement-(backlog|epic|topic|triage): [^\r\n]+ -->[ \t]*\r?$",
+            issue.get("body") or "",
+        )
+        if any(marker != "topic" for marker in markers):
+            return False
+        return "topic" in markers or all(
+            repository.casefold() != self.repository.casefold()
+            for repository in self.config.get("discovery_only_repos", [])
+        )
 
     def _prompt(
         self, issue, discussion, automated_comments, backlog, marker, readiness_check
@@ -232,10 +245,12 @@ class IssueTriage(GitHubRepository):
             repository, number = event_target
             if repository.casefold() != self.repository.casefold():
                 return
-        issues = self.open_issues()
+        issues = [issue for issue in self.open_issues() if self._triage_candidate(issue)]
         if event_target is not None:
             issues = [issue for issue in issues if issue["number"] == number]
         issues = [issue for issue in issues if self.dependencies_complete(issue)]
+        if not issues:
+            return
         repository_id = self.gh("GET", "")["id"]
         for issue in sorted(issues, key=lambda item: item["number"]):
             try:
