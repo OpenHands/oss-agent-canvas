@@ -94,6 +94,8 @@
     details h3 { font-size: 1.1rem; margin-top: 1.25rem; }
     details p, details li { max-width: 84ch; }
     details li + li { margin-top: .5rem; }
+    dt { font-weight: 650; }
+    dd { margin: .25rem 0 1rem; max-width: 84ch; }
     code { font: .9em/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
     pre { overflow: auto; margin: .75rem 0 0; padding: .85rem 1rem; border-radius: .5rem; background: var(--soft-green); }
     pre code { overflow-wrap: normal; }
@@ -116,6 +118,7 @@
     <strong>OpenHands</strong>
     <nav aria-label="Page sections">
       <a href="#pipeline">Pipeline</a>
+      <a href="#implementation">Implementation</a>
       <a href="#run">Configure and run</a>
     </nav>
   </header>
@@ -153,12 +156,33 @@
       <div>
         <h2>One report thread per scope</h2>
         <p>The report issue links to the latest weekly update and can include an open-work index. Each weekly comment has a coverage table with one row per exact UTC window, followed by issues filed, evidence added, and follow-ups. The writer merges changes into the saved comment and skips identical updates.</p>
-        <p>Finding IDs on issues and evidence comments help the agent recognize repeat evidence. Raw evidence stays in Laminar, and the workspace is temporary.</p>
+        <p>GitHub holds the durable publication history. Finding IDs on issues and evidence comments help the agent recognize repeat evidence. Raw evidence stays in Laminar, and the discovery workspace is temporary.</p>
       </div>
       <div>
         <h2>Where other integrations fit</h2>
         <p>The workflow accepts an independent source, planner, and destination. A source supplies a snapshot and freshness checks. One source can combine multiple inputs into that snapshot and route each freshness check to its origin. The planner uses destination-specific instructions to search and publish, then returns verified links. The destination supplies its own credentials, terminal settings, and report writer.</p>
       </div>
+    </section>
+
+    <section id="implementation" aria-labelledby="implementation-title">
+      <h2 id="implementation-title">Implementation</h2>
+      <p>The <a href="tarball/triage_workflow.py">workflow entry point</a> accepts a source, planner, and destination independently through <code>run(config, source=…, planner=…, destination=…)</code>. The scheduled run uses the Laminar collector, OpenHands planner, and GitHub destination.</p>
+      <details open>
+        <summary>Component contracts</summary>
+        <dl>
+          <dt><a href="tarball/finding_source.py">Finding source</a></dt>
+          <dd><code>collect()</code> returns the UTC window, Signal attempt counts, source health, total eligible findings, and the bounded batch selected for review. Each finding includes an opaque ID and a short reference. The in-process <code>check_current_findings</code> tool calls <code>current(references)</code> before publication to catch superseded results.</dd>
+          <dt><a href="tarball/agent_runtime.py">Discovery planner</a></dt>
+          <dd>The agent reads the snapshot and the destination’s instructions. Before filing, it searches active and closed work and checks for existing finding markers. It checks freshness, writes through standard <code>gh</code> commands, and reads back the result. The SDK <code>finish</code> tool returns <code>status</code>, <code>filed</code>, and <code>evidence</code>. Each publication includes a verified URL and a short summary. If the agent ends with prose, the workflow gives it one follow-up to return the structured result.</dd>
+          <dt><a href="tarball/github_destination.py">Work destination</a></dt>
+          <dd>The destination owns credentials, terminal settings, publication instructions, and report writing. The GitHub adapter hands the snapshot and verified publication links to the <a href="tarball/github_report.py">weekly report writer</a>.</dd>
+        </dl>
+      </details>
+      <details open>
+        <summary>Weekly updates and recovery</summary>
+        <p>The source, repository, and namespace identify the report issue. The current UTC week identifies its comment. The exact window start and end identify a coverage row. The writer merges that row and any new links into the saved comment, preserving earlier windows, links, and maintainer notes.</p>
+        <p>After an ambiguous edit, the writer re-reads GitHub. If the edit landed, it continues with the saved comment. Otherwise it merges against the latest copy and retries once. An unreadable result is marked <code>partial</code>. If Signal attempts have zero completions, the workflow is <code>blocked</code> before the agent or report writer runs.</p>
+      </details>
     </section>
 
     <section id="run" aria-labelledby="run-title">
@@ -167,7 +191,7 @@
       <details>
         <summary>Setup, credentials, and run options</summary>
         <h3>Source and model</h3>
-        <p>Copy <a href="weekly.example.json">weekly.example.json</a> outside Git and set the project, Signal, and <code>repository</code>. Use <code>repositories</code> for other publication destinations and <code>search_repositories</code> for additional read-only matching. Provide Laminar and model credentials in the environment or an owner-only <code>credentials_file</code>.</p>
+        <p>Copy <a href="weekly.example.json">weekly.example.json</a> outside Git and set the project, Signal, and <code>repository</code>. The primary repository receives new issues and the report thread. Use <code>repositories</code> to allow evidence comments in additional repositories, and <code>search_repositories</code> to include read-only matches. Provide Laminar and model credentials in the environment or an owner-only <code>credentials_file</code>.</p>
         <p><a href="signal.example.json">signal.example.json</a> contains a disabled Flow-1 Signal definition. Set its Flow-1 profile ID, configure sampling, and enable the Signal in Laminar when ready.</p>
         <p>Use a saved <code>triage_agent_profile</code> or configure <code>triage_model</code>, <code>llm_base_url</code>, and model options under <code>triage_agent</code>. Set <code>triage_agent.max_iterations</code> and <code>triage_agent.max_run_seconds</code> to bound the agent. The top-level <code>max_run_seconds</code> limits the time available to the agent after collection, and <code>max_inference_cost_usd</code> sets the SDK inference budget.</p>
 
