@@ -75,11 +75,12 @@ all other comments.
 
 Under **Coverage**, list each distinct analysis window once with its exact UTC
 start and end. Two windows with the same start and different ends each keep
-their own row and counts. Keep reviewed findings separate from Signal attempts
-and copy attempt counts and statuses from source health. On a rerun of the exact
-same window, correct its existing entry in place if anything changed. Include
-material coverage gaps when relevant. On quiet weeks a single line can explain
-that there was no new work. Use the subsections that apply.
+their own row and counts. For the current window, copy the eligible finding
+count from `source_snapshot.finding_count` and the Signal attempt counts from
+source health. Keep those counts separate from how many findings were reviewed
+or published. On a rerun of the exact same window, correct its entry only if
+the source counts or material coverage gaps changed. On quiet weeks a single
+line can explain that there was no new work. Use the subsections that apply.
 
 - `### Filed` links to new issues and explains why they matter.
 - `### Added evidence` links to comments and explains what they add.
