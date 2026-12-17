@@ -2,7 +2,7 @@ import os
 import re
 from pathlib import Path
 
-from common import native_request, register_secret
+from common import native_secret, register_secret
 from github_report import GitHub, WeeklyReport
 
 REPOSITORY = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
@@ -11,10 +11,7 @@ REPOSITORY = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 def github_token(config):
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
-        name = config.get("github_token_secret", "GITHUB_TOKEN")
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+", name):
-            raise ValueError("Invalid native secret name")
-        token = native_request("/api/settings/secrets/" + name).decode().strip()
+        token = native_secret(config.get("github_token_secret", "GITHUB_TOKEN"))
     if not token.startswith("ghs_"):
         raise ValueError(
             "Supply a GitHub App installation token scoped to publication repositories"
@@ -60,6 +57,8 @@ class GitHubDestination:
 
     def prepare(self, preview):
         read_token = os.environ.get("GH_READ_TOKEN")
+        if not read_token and self.config.get("github_read_token_secret"):
+            read_token = native_secret(self.config["github_read_token_secret"])
         token = read_token if preview else github_token(self.config)
         self.secrets = {
             name: value

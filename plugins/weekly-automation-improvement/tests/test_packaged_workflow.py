@@ -11,7 +11,7 @@ import pytest
 from test_weekly import CONFIG, SINCE, UNTIL, definition
 from triage_workflow import run
 
-PACKAGE = Path(__file__).parents[1] / "tarball"
+PLUGIN = Path(__file__).parents[1]
 OUTCOME = {
     "url": "https://work.example/topics/1",
     "summary": "Stale PR check.",
@@ -20,10 +20,23 @@ OUTCOME = {
 
 def test_packaged_frozen_preview_finishes_without_credentials(tmp_path):
     package = shutil.copytree(
-        PACKAGE, tmp_path / "package", ignore=shutil.ignore_patterns("__pycache__")
+        PLUGIN,
+        tmp_path / "plugin source",
+        symlinks=True,
+        ignore=shutil.ignore_patterns("__pycache__", "tests"),
     )
-    config = tmp_path / "config.json"
-    config.write_text(json.dumps(CONFIG))
+    manifest = json.loads((package / ".plugin/plugin.json").read_text())["automation"]
+    for alias in (".claude-plugin", ".codex-plugin"):
+        assert (package / alias / "plugin.json").samefile(
+            package / ".plugin/plugin.json"
+        )
+    entrypoint = manifest["entrypoint"]
+    assert (package / entrypoint["setup_script"]).is_file()
+    metadata = tmp_path / "run work" / ".automation"
+    bin_directory = metadata / ".venv/bin"
+    bin_directory.mkdir(parents=True)
+    (bin_directory / "python").symlink_to(sys.executable)
+    config = metadata / "config.json"
     inventory = tmp_path / "inventory.json"
     inventory.write_text(
         json.dumps(
@@ -35,16 +48,11 @@ def test_packaged_frozen_preview_finishes_without_credentials(tmp_path):
             }
         )
     )
+    config.write_text(json.dumps(CONFIG | {"input": str(inventory)}))
     process = subprocess.run(
-        [
-            sys.executable,
-            str(package / "triage_workflow.py"),
-            "--config",
-            str(config),
-            "--input",
-            str(inventory),
-        ],
-        cwd=package,
+        entrypoint["command"].split(),
+        cwd=package / entrypoint["working_dir"],
+        env={"AUTOMATION_CONFIG_PATH": str(config)},
         capture_output=True,
         text=True,
         timeout=15,
@@ -82,10 +90,14 @@ def test_workflow_accepts_an_independent_source_planner_and_destination(preview)
         assert actual_source is source and actual_destination is destination
         assert actual_source.current(["f2"]) == {"f2": True}
         assert batch is snapshot and settings["preview"] == preview
+        assert settings["max_representatives_per_topic"] == 2
         return result
 
     output = run(
-        {}, dry_run=preview, source=source, planner=planner, destination=destination
+        {"dry_run": preview, "max_representatives_per_topic": 2},
+        source=source,
+        planner=planner,
+        destination=destination,
     )
 
     destination.prepare.assert_called_once_with(preview)

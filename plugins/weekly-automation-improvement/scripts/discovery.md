@@ -19,19 +19,22 @@ and publishing work.
    Leave priority and readiness to the issue-triage workflow.
 
 Before a live issue or comment, call `check_current_findings` with the selected
-representative references, within the configured limit. Defer the publication
-when a required finding is superseded or its freshness is unknown. Use opaque
-finding IDs and public-safe descriptions in publications. Keep raw source links,
-private identifiers, secrets, and trace quotes out of publication.
+representative references, within the configured limit. Exclude superseded
+findings from publication and defer when required evidence has unknown
+freshness. Use opaque finding IDs and public-safe descriptions in publications.
+Keep raw source links, private identifiers, secrets, and trace quotes out of
+publication.
 
-Previews use the captured snapshot and read-only matching. Include the
-title and body of each proposed issue in the run report.
+Previews use the captured snapshot and read-only matching, without a live
+freshness check. Include the title and body of each proposed issue in the run
+report.
 
 Call `finish` with `status` and the run report in `message`. Supply `filed` and
 `evidence` lists of objects with the verified `url` and a short public-safe
 `summary` for publications made in this run. Call `finish` even on a no-op or
 preview, using empty lists. Supply short `follow_ups` only when the new evidence
 warrants them. The workflow publishes the weekly report from this result. Use
-`partial` for incomplete matching, verification, or evidence collection. If
-the batch is capped by configuration, a review of all selected findings can
-finish as `completed`; record the deferred count in the run report.
+`partial` when required evidence, search results, or publication verification
+are unavailable. A successful search with zero matches, a known superseded
+finding, and a preview without a freshness check are valid completed outcomes.
+Record the deferred count when the configured batch cap limits review.

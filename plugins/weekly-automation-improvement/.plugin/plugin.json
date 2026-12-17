@@ -1,0 +1,93 @@
+{
+  "name": "weekly-automation-improvement",
+  "version": "0.1.0",
+  "description": "Discover actionable improvements from Laminar Flow-1, publish GitHub issues or evidence, and maintain a weekly report thread.",
+  "author": {
+    "name": "OpenHands",
+    "email": "contact@all-hands.dev"
+  },
+  "homepage": "https://github.com/OpenHands/oss-agent-canvas",
+  "repository": "https://github.com/OpenHands/oss-agent-canvas",
+  "license": "MIT",
+  "keywords": ["automation", "laminar", "github"],
+  "automation": {
+    "schema_version": "openhands.automation.plugin.v1",
+    "entrypoint": {
+      "runner": "script",
+      "command": "bash run.sh",
+      "working_dir": "scripts",
+      "setup_script": "scripts/setup.sh"
+    },
+    "runtime": {
+      "agent_profile": {"required": false},
+      "plugins": []
+    },
+    "config_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_id", "signal_id", "laminar_base_url", "repository"],
+      "properties": {
+        "project_id": {"type": "string", "format": "uuid", "description": "Laminar project ID."},
+        "signal_id": {"type": "string", "format": "uuid", "description": "Laminar Flow-1 Signal ID."},
+        "laminar_base_url": {"type": "string", "minLength": 1, "description": "Laminar API endpoint."},
+        "laminar_key_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "LMNR_PROJECT_API_KEY"},
+        "repository": {"$ref": "#/$defs/repository", "description": "Repository for new issues and the report thread."},
+        "repositories": {
+          "type": ["array", "object"],
+          "items": {"$ref": "#/$defs/repository"},
+          "propertyNames": {"$ref": "#/$defs/repository"},
+          "default": [],
+          "description": "Additional repositories for evidence comments."
+        },
+        "search_repositories": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/repository"},
+          "default": [],
+          "description": "Additional repositories for read-only matching."
+        },
+        "github_token_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "GITHUB_TOKEN"},
+        "github_read_token_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$"},
+        "credentials_file": {"type": "string", "minLength": 1, "description": "Optional owner-only file on the automation worker."},
+        "triage_agent_profile": {"type": ["string", "null"], "description": "Saved OpenHands profile name when a profile is selected in JSON."},
+        "triage_model": {"type": "string", "minLength": 1, "default": "openai/gpt-6-luna"},
+        "llm_base_url": {"type": "string", "minLength": 1},
+        "llm_key_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$"},
+        "triage_agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_iterations": {"type": "integer", "minimum": 1, "default": 40},
+            "max_run_seconds": {"type": "number", "exclusiveMinimum": 0, "default": 600},
+            "effort": {"type": "string", "default": "low"},
+            "max_output_tokens": {"type": "integer", "minimum": 1, "default": 16384},
+            "api_mode": {"enum": ["auto", "chat", "responses"], "default": "responses"},
+            "num_retries": {"type": "integer", "minimum": 0, "default": 1},
+            "llm_timeout": {"type": "number", "exclusiveMinimum": 0, "default": 180}
+          },
+          "default": {}
+        },
+        "max_run_seconds": {"type": "number", "exclusiveMinimum": 0, "default": 10800},
+        "max_inference_cost_usd": {"type": "number", "exclusiveMinimum": 0, "default": 15},
+        "lookback_days": {"type": "integer", "minimum": 1, "maximum": 30, "default": 7},
+        "since": {"type": "string", "minLength": 1, "description": "Inclusive UTC window start."},
+        "until": {"type": "string", "minLength": 1, "description": "Exclusive UTC window end."},
+        "population_limit": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 10000},
+        "finding_batch_size": {"type": "integer", "minimum": 1, "maximum": 200, "default": 60},
+        "max_representatives_per_topic": {"type": "integer", "minimum": 1, "maximum": 3, "default": 3},
+        "summary_namespace": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,60}$"},
+        "maintain_epic": {"type": "boolean", "default": true, "description": "Include the open-work index in the report issue."},
+        "isolated_validation": {"type": "boolean", "default": false},
+        "dry_run": {"type": "boolean", "default": false, "description": "Preview live findings with read-only matching."},
+        "input": {"type": "string", "minLength": 1, "description": "Path to a frozen inventory for preview."}
+      },
+      "$defs": {
+        "repository": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}
+      }
+    },
+    "suggested_trigger": {
+      "type": "cron",
+      "schedule": "0 8 * * 1",
+      "timezone": "UTC"
+    }
+  }
+}

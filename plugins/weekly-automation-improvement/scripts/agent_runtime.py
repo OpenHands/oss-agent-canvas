@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
-from common import encode, native_request, read_json, register_secret
+from common import encode, native_request, native_secret, read_json, register_secret
 
 ROOT = Path(__file__).parent
 
@@ -56,6 +56,14 @@ def load_credentials(config):
 
 def model_config(config, credentials, settings):
     name = config.get("triage_agent_profile")
+    if profile_id := os.environ.get("AUTOMATION_AGENT_PROFILE_ID"):
+        profiles = json.loads(native_request("/api/agent-profiles"))["profiles"]
+        name = next(
+            (profile["name"] for profile in profiles if profile["id"] == profile_id),
+            None,
+        )
+        if not name:
+            raise ValueError("The selected Canvas agent profile is unavailable")
     if name:
         profile = json.loads(
             native_request("/api/agent-profiles/" + quote(name, safe=""))
@@ -82,8 +90,12 @@ def model_config(config, credentials, settings):
             llm.pop(field, None)
         return llm
     key = credentials.get("LITELLM_API_KEY") or credentials.get("LLM_API_KEY")
+    if not key and config.get("llm_key_secret"):
+        key = native_secret(config["llm_key_secret"])
     if not key:
         raise ValueError("A model credential is required")
+    if not config.get("llm_base_url"):
+        raise ValueError("Set llm_base_url for direct model configuration")
     return {
         "model": config.get("triage_model", "openai/gpt-6-luna"),
         "base_url": config["llm_base_url"],

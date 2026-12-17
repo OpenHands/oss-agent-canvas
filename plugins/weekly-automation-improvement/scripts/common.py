@@ -122,6 +122,14 @@ def native_request(path, *, expose_secrets=False):
     return raw
 
 
+def native_secret(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+", name):
+        raise ValueError("Invalid native secret name")
+    value = native_request("/api/settings/secrets/" + name).decode().strip()
+    register_secret(value)
+    return value
+
+
 def read_json(path, limit=8_000_000):
     with path.open("rb") as stream:
         data = stream.read(limit + 1)

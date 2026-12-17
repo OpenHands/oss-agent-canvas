@@ -30,7 +30,7 @@ jobs:
           failed=0
           for directory in "${directories[@]}"; do
             echo "Running tests in ${directory}"
-            if [[ "$directory" == "automations/weekly-automation-improvement/tests" ]]; then
+            if [[ "$directory" == "plugins/weekly-automation-improvement/tests" ]]; then
               python -m pytest "$directory" -q || failed=1
             else
               python -m unittest discover -s "$directory" -p 'test_*.py' -v || failed=1

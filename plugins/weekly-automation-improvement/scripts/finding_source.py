@@ -1,6 +1,7 @@
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import uuid
 from collections import Counter
@@ -8,7 +9,7 @@ from pathlib import Path
 from urllib.request import Request, build_opener
 from urllib.parse import urlparse
 
-from common import NoRedirect, encode, read_json, redact, timestamp
+from common import NoRedirect, encode, native_secret, read_json, redact, timestamp
 
 IN_PROGRESS = ("PENDING", "PROCESSING")
 EMPTY_EVENT = str(uuid.UUID(int=0))
@@ -73,12 +74,18 @@ class LaminarFindingSource:
 
     def request(self, path, body=None):
         parsed = urlparse(self.base)
-        if not self.token or not (
+        if not (
             parsed.scheme == "https"
             or parsed.scheme == "http"
             and parsed.hostname in ("localhost", "127.0.0.1", "::1")
         ):
             raise ValueError("Set a Laminar credential and an HTTPS or loopback URL")
+        if not self.token and os.environ.get("AGENT_SERVER_URL"):
+            self.token = native_secret(
+                self.config.get("laminar_key_secret", "LMNR_PROJECT_API_KEY")
+            )
+        if not self.token:
+            raise ValueError("A Laminar credential is required")
         request = Request(
             self.base + path,
             data=encode(body).encode() if body is not None else None,

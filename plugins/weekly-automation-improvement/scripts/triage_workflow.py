@@ -54,9 +54,16 @@ def positive_number(name, value):
     return value
 
 
-def run(config, *, dry_run=False, limit=3, source=None, planner=None, destination=None):
+def run(
+    config, *, dry_run=False, limit=None, source=None, planner=None, destination=None
+):
     started = time.monotonic()
-    preview = dry_run or bool(config.get("input"))
+    configured_preview = config.get("dry_run", False)
+    if type(configured_preview) is not bool:
+        raise ValueError("dry_run must be a boolean")
+    preview = dry_run or configured_preview or bool(config.get("input"))
+    if limit is None:
+        limit = config.get("max_representatives_per_topic", 3)
     credentials = load_credentials(config)
     source = source if source is not None else LaminarFindingSource(config, credentials)
     destination = destination if destination is not None else GitHubDestination(config)
@@ -155,7 +162,7 @@ def main():
     )
     parser.add_argument("--since", help="Override the start of the analysis window")
     parser.add_argument("--until", help="Override the end of the analysis window")
-    parser.add_argument("--limit", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument("--limit", type=int, choices=(1, 2, 3))
     args = parser.parse_args()
     try:
         config = read_json(args.config)

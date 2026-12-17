@@ -4,7 +4,7 @@ The repo contains the automations of the oss-agent-canvas.
 
 See https://oss-agent-canvas.ngrok.dev
 
-Open the [automation improvement architecture page](automations/weekly-automation-improvement/architecture.html)
+Open the [automation improvement architecture page](plugins/weekly-automation-improvement/architecture.html)
 in a browser for the pipeline and setup instructions.
 
 ## Layout

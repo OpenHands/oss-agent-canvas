@@ -4,8 +4,9 @@
   "laminar_base_url": "https://laminar-api.app.all-hands.dev",
   "llm_base_url": "https://llm-proxy.app.all-hands.dev",
   "repository": "OpenHands/oss-agent-canvas",
+  "laminar_key_secret": "LMNR_PROJECT_API_KEY",
   "github_token_secret": "GITHUB_TOKEN",
-  "credentials_file": "/private/automation-improvement/credentials.json",
+  "llm_key_secret": "LLM_API_KEY",
   "triage_model": "openai/gpt-6-luna",
   "max_inference_cost_usd": 100,
   "max_run_seconds": 10800,
@@ -20,6 +21,8 @@
   "search_repositories": [],
   "finding_batch_size": 60,
   "population_limit": 10000,
+  "max_representatives_per_topic": 3,
   "lookback_days": 7,
+  "dry_run": true,
   "maintain_epic": true
 }

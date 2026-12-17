@@ -1,6 +1,8 @@
 import json
 import os
 
+import pytest
+
 from agent_runtime import model_config, terminal_environment
 from github_destination import GitHubDestination
 from triage_workflow import settings_for
@@ -56,8 +58,10 @@ def test_publication_scope_and_search_only_repositories(monkeypatch):
     assert destination.secrets["GH_TOKEN"] == "read_only_token"
 
 
-def test_saved_openhands_profile_is_still_supported(monkeypatch):
+@pytest.mark.parametrize("canvas_profile", [False, True])
+def test_saved_openhands_profile_is_still_supported(monkeypatch, canvas_profile):
     data = {
+        "/api/agent-profiles": {"profiles": [{"id": "profile-id", "name": "qa"}]},
         "/api/agent-profiles/qa": {
             "profile": {"agent_kind": "openhands", "llm_profile_ref": "provider"}
         },
@@ -73,7 +77,12 @@ def test_saved_openhands_profile_is_still_supported(monkeypatch):
         "agent_runtime.native_request",
         lambda path, **kwargs: json.dumps(data[path]).encode(),
     )
-    assert model_config({"triage_agent_profile": "qa"}, {}, {}) == {
+    monkeypatch.delenv("AUTOMATION_AGENT_PROFILE_ID", raising=False)
+    config = {"triage_agent_profile": "qa"}
+    if canvas_profile:
+        monkeypatch.setenv("AUTOMATION_AGENT_PROFILE_ID", "profile-id")
+        config["triage_agent_profile"] = "ignored-by-canvas-selection"
+    assert model_config(config, {}, {}) == {
         "model": "openai/gpt-6-sol",
         "api_key": "test-provider-key",
     }
