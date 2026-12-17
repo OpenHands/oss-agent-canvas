@@ -26,7 +26,8 @@ follow its format.
 Mark a new issue with `<!-- automation-improvement-topic: SCOPE -->`. Use one
 `<!-- automation-improvement-finding: FINDING_ID -->` line for each newly
 covered finding in an issue or comment, including group members beyond the
-representative limit. Save the Markdown body to a file and pass it to `gh`.
+representative limit. Include any required AI attribution in the initial
+draft. Save the complete Markdown body to a file and pass it to `gh`.
 
 Send a create once and verify it by reading the returned URL. If its result is
 uncertain, read the newest issues or the target's latest comments for the exact
