@@ -169,7 +169,7 @@
 
     <section id="implementation" aria-labelledby="implementation-title">
       <h2 id="implementation-title">Implementation</h2>
-      <p>The <a href="scripts/triage_workflow.py">workflow entry point</a> accepts a source, planner, and destination independently through <code>run(config, source=…, planner=…, destination=…)</code>. The scheduled run uses the Laminar collector, OpenHands planner, and GitHub destination.</p>
+      <p>The <a href="scripts/discovery_workflow.py">workflow entry point</a> accepts a source, planner, and destination independently through <code>run(config, source=…, planner=…, destination=…)</code>. The scheduled run uses the Laminar collector, OpenHands planner, and GitHub destination.</p>
       <details open>
         <summary>Component contracts</summary>
         <dl>
@@ -230,7 +230,7 @@
           </tr>
           <tr>
             <th scope="row">GitHub scope</th>
-            <td><code>repository</code> receives new issues and the report thread. <code>repositories</code> adds destinations for evidence comments. <code>search_repositories</code> adds repositories for read-only matching.</td>
+            <td><code>repository</code> receives new issues and the report thread. List additional destinations for evidence comments in <code>repositories</code> and additional read-only matching repositories in <code>search_repositories</code>.</td>
           </tr>
           <tr>
             <th scope="row">Weekly report</th>

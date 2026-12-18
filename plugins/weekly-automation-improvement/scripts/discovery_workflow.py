@@ -148,13 +148,13 @@ def callback(status):
 
 def main():
     parser = argparse.ArgumentParser()
+    config_path = os.environ.get("AUTOMATION_CONFIG_PATH")
     parser.add_argument(
         "--config",
         type=Path,
-        default=os.environ.get(
-            "AUTOMATION_CONFIG_PATH",
-            str(Path.home() / ".config/automation-improvement/config.json"),
-        ),
+        default=config_path,
+        required=not config_path,
+        help="Workflow JSON (defaults to the Canvas-provided config)",
     )
     parser.add_argument("--input", type=Path, help="Preview a frozen Laminar inventory")
     parser.add_argument(

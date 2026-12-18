@@ -5,7 +5,7 @@ import pytest
 
 from agent_runtime import model_config, terminal_environment
 from github_destination import GitHubDestination
-from triage_workflow import settings_for
+from discovery_workflow import settings_for
 
 from test_weekly import CONFIG
 
@@ -56,6 +56,19 @@ def test_publication_scope_and_search_only_repositories(monkeypatch):
     assert destination.secrets["GH_TOKEN"] == "ghs_test_installation"
     destination.prepare(preview=True)
     assert destination.secrets["GH_TOKEN"] == "read_only_token"
+
+
+def test_repository_scope_requires_lists():
+    with pytest.raises(ValueError, match="must list"):
+        GitHubDestination(CONFIG | {"repositories": {"Example/source": {}}})
+
+
+def test_redaction_preserves_finding_ids_and_masks_long_fixture_tokens():
+    from common import redact
+
+    finding_id = "a" * 64
+    token = "test_" + "x" * 60
+    assert redact(f"{finding_id} {token}") == f"{finding_id} [REDACTED]"
 
 
 @pytest.mark.parametrize("canvas_profile", [False, True])

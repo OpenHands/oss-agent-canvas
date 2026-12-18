@@ -8,7 +8,7 @@
   "github_token_secret": "GITHUB_TOKEN",
   "llm_key_secret": "LLM_API_KEY",
   "triage_model": "openai/gpt-6-luna",
-  "max_inference_cost_usd": 100,
+  "max_inference_cost_usd": 15,
   "max_run_seconds": 10800,
   "triage_agent_profile": null,
   "triage_agent": {

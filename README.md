@@ -4,8 +4,9 @@ The repo contains the automations of the oss-agent-canvas.
 
 See https://oss-agent-canvas.ngrok.dev
 
-Open the [automation improvement architecture page](plugins/weekly-automation-improvement/architecture.html)
-in a browser for the pipeline and setup instructions.
+The [automation improvement discovery plugin](plugins/weekly-automation-improvement/architecture.html)
+reviews Laminar Flow-1 findings, publishes actionable GitHub work, and maintains a weekly report thread.
+Open its architecture page in a browser for installation and configuration.
 
 ## Layout
 

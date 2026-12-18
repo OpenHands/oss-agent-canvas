@@ -1,7 +1,7 @@
 {
   "name": "weekly-automation-improvement",
   "version": "0.1.0",
-  "description": "Discover actionable improvements from Laminar Flow-1, publish GitHub issues or evidence, and maintain a weekly report thread.",
+  "description": "Discover automation improvements from Laminar Flow-1 on a schedule or on demand. An OpenHands agent groups findings, searches GitHub issues and PRs, and files actionable topics or adds evidence. The workflow maintains one report thread with weekly coverage and publication links.",
   "author": {
     "name": "OpenHands",
     "email": "contact@all-hands.dev"
@@ -30,58 +30,55 @@
         "project_id": {"type": "string", "format": "uuid", "description": "Laminar project ID."},
         "signal_id": {"type": "string", "format": "uuid", "description": "Laminar Flow-1 Signal ID."},
         "laminar_base_url": {"type": "string", "minLength": 1, "description": "Laminar API endpoint."},
-        "laminar_key_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "LMNR_PROJECT_API_KEY"},
-        "repository": {"$ref": "#/$defs/repository", "description": "Repository for new issues and the report thread."},
+        "laminar_key_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "LMNR_PROJECT_API_KEY", "description": "Stored secret name for Laminar project reads."},
+        "repository": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", "description": "Repository for new issues and the report thread."},
         "repositories": {
-          "type": ["array", "object"],
-          "items": {"$ref": "#/$defs/repository"},
-          "propertyNames": {"$ref": "#/$defs/repository"},
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
           "default": [],
           "description": "Additional repositories for evidence comments."
         },
         "search_repositories": {
           "type": "array",
-          "items": {"$ref": "#/$defs/repository"},
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
           "default": [],
           "description": "Additional repositories for read-only matching."
         },
-        "github_token_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "GITHUB_TOKEN"},
-        "github_read_token_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$"},
-        "credentials_file": {"type": "string", "minLength": 1, "description": "Optional owner-only file on the automation worker."},
-        "triage_agent_profile": {"type": ["string", "null"], "description": "Saved OpenHands profile name when a profile is selected in JSON."},
-        "triage_model": {"type": "string", "minLength": 1, "default": "openai/gpt-6-luna"},
-        "llm_base_url": {"type": "string", "minLength": 1},
-        "llm_key_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$"},
+        "github_token_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "GITHUB_TOKEN", "description": "Stored GitHub App installation token secret name for scoped issue and comment writes."},
+        "github_read_token_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "Optional read-only GitHub token secret for private search repositories and previews."},
+        "credentials_file": {"type": "string", "minLength": 1, "description": "Optional owner-only file containing Laminar and model credentials for the automation worker."},
+        "triage_agent_profile": {"type": ["string", "null"], "description": "Saved OpenHands discovery agent profile name. The Canvas profile selection takes precedence."},
+        "triage_model": {"type": "string", "minLength": 1, "default": "openai/gpt-6-luna", "description": "Discovery model for direct model configuration."},
+        "llm_base_url": {"type": "string", "minLength": 1, "description": "Model API endpoint for direct model configuration."},
+        "llm_key_secret": {"type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "Stored model API credential name for direct model configuration."},
         "triage_agent": {
           "type": "object",
+          "description": "Discovery run limits and direct model options. Saved profiles provide their own model settings.",
           "additionalProperties": false,
           "properties": {
-            "max_iterations": {"type": "integer", "minimum": 1, "default": 40},
-            "max_run_seconds": {"type": "number", "exclusiveMinimum": 0, "default": 600},
-            "effort": {"type": "string", "default": "low"},
-            "max_output_tokens": {"type": "integer", "minimum": 1, "default": 16384},
-            "api_mode": {"enum": ["auto", "chat", "responses"], "default": "responses"},
-            "num_retries": {"type": "integer", "minimum": 0, "default": 1},
-            "llm_timeout": {"type": "number", "exclusiveMinimum": 0, "default": 180}
+            "max_iterations": {"type": "integer", "minimum": 1, "default": 40, "description": "Maximum iterations per agent conversation run."},
+            "max_run_seconds": {"type": "number", "exclusiveMinimum": 0, "default": 600, "description": "Time limit for the discovery agent in seconds."},
+            "effort": {"type": "string", "default": "low", "description": "Reasoning effort for the directly configured model."},
+            "max_output_tokens": {"type": "integer", "minimum": 1, "default": 16384, "description": "Maximum output tokens per direct model response."},
+            "api_mode": {"enum": ["auto", "chat", "responses"], "default": "responses", "description": "API mode for the directly configured model."},
+            "num_retries": {"type": "integer", "minimum": 0, "default": 1, "description": "Direct model request retry limit."},
+            "llm_timeout": {"type": "number", "exclusiveMinimum": 0, "default": 180, "description": "Direct model request timeout in seconds."}
           },
           "default": {}
         },
-        "max_run_seconds": {"type": "number", "exclusiveMinimum": 0, "default": 10800},
-        "max_inference_cost_usd": {"type": "number", "exclusiveMinimum": 0, "default": 15},
-        "lookback_days": {"type": "integer", "minimum": 1, "maximum": 30, "default": 7},
+        "max_run_seconds": {"type": "number", "exclusiveMinimum": 0, "default": 10800, "description": "Collection time plus the available agent time, in seconds."},
+        "max_inference_cost_usd": {"type": "number", "exclusiveMinimum": 0, "default": 15, "description": "SDK inference budget for a run in USD."},
+        "lookback_days": {"type": "integer", "minimum": 1, "maximum": 30, "default": 7, "description": "Analysis window duration in days when since is absent."},
         "since": {"type": "string", "minLength": 1, "description": "Inclusive UTC window start."},
         "until": {"type": "string", "minLength": 1, "description": "Exclusive UTC window end."},
-        "population_limit": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 10000},
-        "finding_batch_size": {"type": "integer", "minimum": 1, "maximum": 200, "default": 60},
-        "max_representatives_per_topic": {"type": "integer", "minimum": 1, "maximum": 3, "default": 3},
-        "summary_namespace": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,60}$"},
+        "population_limit": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 10000, "description": "Maximum Signal run records in the analysis window."},
+        "finding_batch_size": {"type": "integer", "minimum": 1, "maximum": 200, "default": 60, "description": "Maximum findings selected for the agent to review."},
+        "max_representatives_per_topic": {"type": "integer", "minimum": 1, "maximum": 3, "default": 3, "description": "Maximum representative findings per topic for currentness checks."},
+        "summary_namespace": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,60}$", "description": "Report thread namespace within a source and repository."},
         "maintain_epic": {"type": "boolean", "default": true, "description": "Include the open-work index in the report issue."},
-        "isolated_validation": {"type": "boolean", "default": false},
+        "isolated_validation": {"type": "boolean", "default": false, "description": "Limit matching to topics marked for this validation scope."},
         "dry_run": {"type": "boolean", "default": false, "description": "Preview live findings with read-only matching."},
         "input": {"type": "string", "minLength": 1, "description": "Path to a frozen inventory for preview."}
-      },
-      "$defs": {
-        "repository": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}
       }
     },
     "suggested_trigger": {

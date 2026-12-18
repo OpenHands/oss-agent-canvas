@@ -24,7 +24,7 @@ class GitHubDestination:
         repository = config["repository"]
         repos = config.get("repositories", [])
         search = config.get("search_repositories", [])
-        if not isinstance(repos, (dict, list)) or not isinstance(search, list):
+        if not isinstance(repos, list) or not isinstance(search, list):
             raise ValueError("Repositories must list GitHub destinations")
         if any(
             not isinstance(repo, str) or not re.fullmatch(REPOSITORY, repo)

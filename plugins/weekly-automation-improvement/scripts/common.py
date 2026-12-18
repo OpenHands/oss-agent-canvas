@@ -7,9 +7,8 @@ from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 SECRET = re.compile(
-    r"(?P<protocol_marker><!-- triage-source:[a-f0-9]{64} -->)|"
     r"\bsk-[\w-]{8,}|gh[pousr]_[\w]{15,}|github_pat_[\w]{15,}|xox[baprs]-[\w-]+|Bearer\s+\S+"
-    r"|(?P<opaque>(?<![\w/.-])[A-Za-z0-9_-]{48,}(?![\w/.-]))"
+    r"|(?<![\w/.-])[A-Za-z0-9_-]{48,}(?![\w/.-])"
 )
 
 ASSIGNMENT = re.compile(
@@ -64,12 +63,7 @@ def _redact(value, secrets):
             value = value.replace(secret, "[REDACTED]")
         value = SECRET.sub(
             lambda match: (
-                match[0]
-                if match.lastgroup == "protocol_marker"
-                or re.fullmatch(r"[a-f0-9]{64}", match[0])
-                or match.lastgroup == "opaque"
-                and re.fullmatch(r"test_[a-z0-9_]+", match[0])
-                else "[REDACTED]"
+                match[0] if re.fullmatch(r"[a-f0-9]{64}", match[0]) else "[REDACTED]"
             ),
             value,
         )

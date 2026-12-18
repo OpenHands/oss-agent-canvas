@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from test_weekly import CONFIG, SINCE, UNTIL, definition
-from triage_workflow import run
+from discovery_workflow import run
 
 PLUGIN = Path(__file__).parents[1]
 OUTCOME = {
@@ -61,6 +61,17 @@ def test_packaged_frozen_preview_finishes_without_credentials(tmp_path):
     report = json.loads(process.stdout)
     assert report["preview"] and report["status"] == "completed"
     assert report["finding_count"] == 0 and report["weekly_report"] is None
+
+
+def test_direct_entrypoint_requires_explicit_config():
+    process = subprocess.run(
+        [sys.executable, str(PLUGIN / "scripts/discovery_workflow.py")],
+        env={},
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert process.returncode == 2 and "--config" in process.stderr
 
 
 @pytest.mark.parametrize("preview", [False, True])
