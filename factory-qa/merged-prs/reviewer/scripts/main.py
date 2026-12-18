@@ -3,7 +3,10 @@ import os
 import sys
 import urllib.request
 
-OUTCOME_URL = "https://pr-3390.staging.all-hands.dev/api/automation/v1/outcomes"
+OUTCOME_URL = os.environ.get(
+    "AUTOMATION_OUTCOME_URL",
+    "https://pr-3390.staging.all-hands.dev/api/automation/v1/outcomes",
+)
 VALUES = [
     {"key": "merged_prs", "type": "number", "value": 7},
     {"key": "reviewed_prs", "type": "number", "value": 12},
@@ -34,9 +37,11 @@ def fire_callback(status="COMPLETED", error=None):
 
 
 def submit_outcomes():
-    token = os.environ.get("AUTOMATION_OUTCOME_TOKEN") or os.environ[
+    token = os.environ.get("AUTOMATION_OUTCOME_TOKEN") or os.environ.get(
         "AUTOMATION_KV_TOKEN"
-    ]
+    )
+    if not token:
+        raise RuntimeError("Missing AUTOMATION_OUTCOME_TOKEN or AUTOMATION_KV_TOKEN")
     request = urllib.request.Request(
         OUTCOME_URL,
         data=json.dumps({"values": VALUES}).encode(),
