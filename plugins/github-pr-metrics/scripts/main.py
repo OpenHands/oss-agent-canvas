@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from statistics import median
@@ -22,7 +23,7 @@ RESOLVER_MARKER = "<!-- openhands-factory-issue-resolver -->"
 OPEN_PRS_QUERY = """
 query($owner: String!, $name: String!, $bot: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 50, after: $after) {
+    pullRequests(states: OPEN, first: 15, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title url createdAt isDraft headRefOid reviewDecision mergeStateStatus
@@ -118,16 +119,21 @@ class GitHub:
         owner, name = repo.split("/")
         variables = {"owner": owner, "name": name, "bot": bot, "after": None}
         while True:
-            result = api(
-                f"{GITHUB}/graphql",
-                self.token,
-                method="POST",
-                body={
-                    "query": OPEN_PRS_QUERY,
-                    "variables": variables,
-                },
-            )
-            if result.get("errors") or not result.get("data", {}).get("repository"):
+            for attempt in range(3):
+                try:
+                    result = api(
+                        f"{GITHUB}/graphql",
+                        self.token,
+                        method="POST",
+                        body={"query": OPEN_PRS_QUERY, "variables": variables},
+                    )
+                    break
+                except HTTPError as error:
+                    if error.code not in {502, 503, 504} or attempt == 2:
+                        raise
+                    error.close()
+                    time.sleep(2**attempt)
+            if result.get("errors") or not (result.get("data") or {}).get("repository"):
                 raise RuntimeError(f"GitHub could not read the review queue for {repo}")
             page = result["data"]["repository"]["pullRequests"]
             yield from page["nodes"]

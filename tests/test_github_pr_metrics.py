@@ -1,8 +1,12 @@
 import importlib.util
+import json
+import threading
 import unittest
 from copy import deepcopy
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = (
     Path(__file__).resolve().parents[1] / "plugins/github-pr-metrics/scripts/main.py"
@@ -83,6 +87,44 @@ class GitHubHistory:
 
 
 class MetricsTests(unittest.TestCase):
+    def test_queue_retries_transient_gateway_failure(self):
+        class GraphQLHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.server.requests.append(body["variables"])
+                if len(self.server.requests) == 1:
+                    self.send_error(502)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                page = {"nodes": [{"number": 17}], "pageInfo": {"hasNextPage": False}}
+                self.wfile.write(
+                    json.dumps(
+                        {"data": {"repository": {"pullRequests": page}}}
+                    ).encode()
+                )
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), GraphQLHandler) as server:
+            server.requests = []
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch.object(
+                    metrics, "GITHUB", f"http://127.0.0.1:{server.server_port}"
+                ):
+                    self.assertEqual(
+                        list(metrics.GitHub("test-token").open_prs(REPO, BOT)),
+                        [{"number": 17}],
+                    )
+                self.assertEqual(len(server.requests), 2)
+                self.assertEqual(*server.requests)
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_closed_prs_without_a_merge_and_old_merges_are_not_counted(self):
         class GitHubPages(metrics.GitHub):
             def pages(self, _path, **params):
