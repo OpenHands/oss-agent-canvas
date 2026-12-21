@@ -113,10 +113,74 @@
           "turn_text_expr": null,
           "wake_agent": true
         }
+      },
+      {
+        "id": "github-pr-metrics",
+        "plugin": {"repo_path": "plugins/github-pr-metrics"},
+        "config_template": {
+          "repos": [
+            "OpenHands/OpenHands",
+            "OpenHands/software-agent-sdk",
+            "OpenHands/automation",
+            "OpenHands/extensions"
+          ]
+        }
       }
     ],
     "metrics": {
       "cards": [
+        {
+          "id": "prs-merged",
+          "type": "metric",
+          "title": "PRs merged",
+          "description": "All PR merges in the reviewer repositories, counted on the GitHub merge date.",
+          "query": {"key": "prs_merged", "stream_name": "github-pr-metrics", "operation": "sum"},
+          "display": {"format": "number", "precision": 0},
+          "default_view": {"window": "30d", "group_by": "day", "chart": "sparkline", "headline": "window_total"}
+        },
+        {
+          "id": "resolver-prs-merged",
+          "type": "metric",
+          "title": "Resolver PRs merged",
+          "description": "PRs merged in the reviewer repositories with verified resolver authorship and marker. Older unmarked PRs are not attributed.",
+          "query": {"key": "resolver_prs_merged", "stream_name": "github-pr-metrics", "operation": "sum"},
+          "display": {"format": "number", "precision": 0},
+          "default_view": {"window": "30d", "group_by": "day", "chart": "sparkline", "headline": "window_total"}
+        },
+        {
+          "id": "pr-delivery-summary",
+          "type": "table",
+          "title": "PR delivery summary",
+          "description": "Weekly merges/day comparison, 30-day median merge and requested-review latency, and bot review coverage, with sample sizes.",
+          "query": {"key": "pr_delivery_summary", "stream_name": "github-pr-metrics"},
+          "default_view": {"size": "large", "max_rows": 4}
+        },
+        {
+          "id": "merged-pr-bot-review-coverage",
+          "type": "metric",
+          "title": "Bot review coverage (%)",
+          "description": "Percent of merged PRs that had a bot review submitted by merge time.",
+          "query": {"key": "merged_pr_bot_review_pct", "stream_name": "github-pr-metrics", "operation": "avg"},
+          "display": {"format": "number", "precision": 1},
+          "default_view": {"window": "30d"}
+        },
+        {
+          "id": "bot-review-rework-rate",
+          "type": "metric",
+          "title": "Bot review rework rate (%)",
+          "description": "Percent of bot-reviewed merged PRs with a changes-requested verdict followed by another bot review on a different head.",
+          "query": {"key": "bot_review_rework_pct", "stream_name": "github-pr-metrics", "operation": "avg"},
+          "display": {"format": "number", "precision": 1},
+          "default_view": {"window": "30d"}
+        },
+        {
+          "id": "pr-review-queue",
+          "type": "table",
+          "title": "Open PR review queue",
+          "description": "Up to 20 oldest open PRs with GitHub links and an estimated next action. Unrequested drafts are excluded.",
+          "query": {"key": "pr_review_queue", "stream_name": "github-pr-metrics"},
+          "default_view": {"size": "full", "max_rows": 20}
+        },
         {
           "id": "bot-reviews-submitted",
           "type": "metric",

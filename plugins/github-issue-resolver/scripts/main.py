@@ -880,6 +880,7 @@ def _check_resolution_completion(record: dict, read_token: str, write_token: str
         if branch_info and ahead > 0:
             title = f"Fix #{number}: {issue.get('title', '').strip()}"[:250]
             body = _with_ai_disclosure(f"Closes #{number}\n\n{final}".strip())
+            body += "\n\n<!-- openhands-factory-issue-resolver -->"
             try:
                 pr = _open_pr(write_token, repo, title, branch_name, base_branch, body, _cfg("draft_pr", DRAFT_PR))
                 report_count("issue_resolution_prs_opened", dedupe_key=f"{repo}:{pr['number']}")
