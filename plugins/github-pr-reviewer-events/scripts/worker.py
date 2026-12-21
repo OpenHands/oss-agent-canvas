@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import main as workflow
 from agent_conversation import AgentConversationDispatcher
+from factory_outcomes import report_count
 from github_client import GitHubRepository, run_repositories
 from maintainer_handoff import (
     HandoffConfigurationError,
@@ -999,6 +1000,12 @@ class PullRequestReviewer(GitHubRepository):
                     "The configured GitHub credential must authenticate as "
                     f"{self.trigger_reviewer} for reviewer-request mode"
                 )
+            if candidate and payload.get("action") == "submitted":
+                review_id = (payload.get("review") or {}).get("id")
+                if type(review_id) is int and review_id > 0:
+                    report_count(
+                        "bot_reviews_submitted", dedupe_key=f"{self.repository}:{review_id}"
+                    )
             prs = [candidate] if candidate else []
         failures = []
         for candidate in prs:
@@ -1187,6 +1194,8 @@ class PullRequestReviewer(GitHubRepository):
             ),
             flush=True,
         )
+        if result["disposition"] in {"created", "resumed", "retried"}:
+            report_count("requested_reviews_dispatched")
         return result
 
 

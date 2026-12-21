@@ -66,7 +66,10 @@ from pathlib import Path
 
 from openhands.sdk.automation import automation_conversation_kwargs
 
+from factory_outcomes import report_count
+
 # ── Multi-repo configuration ──────────────────────────────────────────────────
+
 # Each repo is processed independently with its own per-repo KV state key
 # (state-v1:<repo-slug>), so issue numbers / assigners / state buckets never
 # collide across repositories - exactly like running one automation per repo,
@@ -154,10 +157,22 @@ def _load_event() -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
-def _entry_for(repo_full_name: str) -> dict | None:
+def _configured_repos() -> list[dict]:
+    path = os.environ.get("AUTOMATION_CONFIG_PATH")
+    if not path:
+        return REPOS
+    with open(path) as file:
+        repositories = json.load(file).get("repos")
+    if repositories is None:
+        return REPOS
+    defaults = {entry["repo"].lower(): entry for entry in REPOS}
+    return [defaults.get(repo.lower(), {"repo": repo}) for repo in repositories]
+
+
+def _entry_for(repo_full_name: str, entries: list[dict]) -> dict | None:
     """Map a payload's repository onto its REPOS entry, or None if the org
     webhook delivered an event for a repo this automation does not manage."""
-    for entry in REPOS:
+    for entry in entries:
         if entry.get("repo", "").lower() == (repo_full_name or "").lower():
             return entry
     return None
@@ -867,6 +882,7 @@ def _check_resolution_completion(record: dict, read_token: str, write_token: str
             body = _with_ai_disclosure(f"Closes #{number}\n\n{final}".strip())
             try:
                 pr = _open_pr(write_token, repo, title, branch_name, base_branch, body, _cfg("draft_pr", DRAFT_PR))
+                report_count("issue_resolution_prs_opened", dedupe_key=f"{repo}:{pr['number']}")
                 print(f"  Issue #{number}: opened PR #{pr.get('number')} ({branch_name} -> {base_branch})")
             except Exception as exc:
                 print(f"  Warning: PR creation failed for issue #{number}: {exc}")
@@ -1020,15 +1036,15 @@ def main() -> str | None:
     read_token = _resolve_github_read_token()
     write_token = _resolve_github_token()
 
+    entries = _configured_repos()
     payload = _load_event()
     if payload is None:
         # Manual dispatch (or a malformed payload): fall back to sweeping every
         # managed repo, which is also the way to drain work after an outage.
         print("No event payload; sweeping every managed repo")
-        entries = list(REPOS)
     else:
         repo_full = (payload.get("repository") or {}).get("full_name") or ""
-        entry = _entry_for(repo_full)
+        entry = _entry_for(repo_full, entries)
         if entry is None:
             # The org webhook delivers every repo in the org; most are not ours.
             print(f"Ignoring event for unmanaged repo {repo_full!r}")

@@ -73,6 +73,8 @@ import json
 import os
 import sys
 import time
+
+from factory_outcomes import add_count_instruction, report_agent_count
 import urllib.request
 from datetime import datetime, timezone
 
@@ -481,7 +483,10 @@ This automation was triggered by a webhook event:
 
     try:
         print(f"  sending prompt: {USER_PROMPT[:80]}...")
-        conversation.send_message(USER_PROMPT)
+        conversation.send_message(add_count_instruction(
+            USER_PROMPT,
+            "digest messages for which Slack returned `ok: true` (including an empty digest)",
+        ))
         conversation.run()
 
         # Wait for the stream to settle
@@ -491,6 +496,7 @@ This automation was triggered by a webhook event:
         cost = conversation.conversation_stats.get_combined_metrics().accumulated_cost
         print(f"  cost: {cost}")
         print(f"  events received: {len(received_events)}")
+        report_agent_count(workspace.client, conversation.id, "priority_notifications_sent", maximum=2)
     finally:
         conversation.close()
 

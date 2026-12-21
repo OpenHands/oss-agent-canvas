@@ -32,6 +32,17 @@
       "type": "cron",
       "schedule": "0 15 * * 2,5",
       "timezone": "UTC"
+    },
+    "outcomes": {
+      "stream_name": "stale-issue-nudge",
+      "keys": {
+        "stale_issues_nudged": {
+          "type": "number"
+        },
+        "stale_issues_closed": {
+          "type": "number"
+        }
+      }
     }
   }
 }

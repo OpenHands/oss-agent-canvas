@@ -74,6 +74,8 @@ import os
 import sys
 import time
 
+from factory_outcomes import add_count_instruction, report_agent_count
+
 # Detect execution mode based on AGENT_SERVER_URL presence
 agent_server_url = os.environ.get("AGENT_SERVER_URL", "").rstrip("/")
 IS_LOCAL_MODE = bool(agent_server_url)
@@ -377,7 +379,10 @@ This automation was triggered by a webhook event:
 
     try:
         print(f"  sending prompt: {USER_PROMPT[:80]}...")
-        conversation.send_message(USER_PROMPT)
+        conversation.send_message(add_count_instruction(
+            USER_PROMPT,
+            "closure recommendation comments accepted by GitHub (HTTP 201), not Slack messages",
+        ))
         conversation.run()
 
         # Wait for the stream to settle
@@ -387,6 +392,7 @@ This automation was triggered by a webhook event:
         cost = conversation.conversation_stats.get_combined_metrics().accumulated_cost
         print(f"  cost: {cost}")
         print(f"  events received: {len(received_events)}")
+        report_agent_count(workspace.client, conversation.id, "closure_recommendations_posted", maximum=999999)
     finally:
         conversation.close()
 

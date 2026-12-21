@@ -111,6 +111,17 @@
       "subject_key_expr": null,
       "turn_text_expr": null,
       "wake_agent": true
+    },
+    "outcomes": {
+      "stream_name": "github-pr-reviewer-events",
+      "keys": {
+        "requested_reviews_dispatched": {
+          "type": "number"
+        },
+        "bot_reviews_submitted": {
+          "type": "number"
+        }
+      }
     }
   }
 }

@@ -125,6 +125,18 @@ class ReviewPromptTests(unittest.TestCase):
 
 
 class ScheduledScanTests(unittest.TestCase):
+    def test_factory_scan_leaves_bot_requests_to_the_webhook_reviewer(self):
+        directory = ROOT / "plugins/github-pr-reviewer/scripts"
+        module = load_worker(directory)
+        pr = pull_request("someone/repo", labels=["openhands-review-canary"])
+        pr["requested_reviewers"] = [{"login": "all-hands-bot"}]
+        run = reviewer(module, lambda method, path: {"id": 1} if path == "" else pr)
+        run.config["handle_reviewer_requests"] = False
+        run.gh_pages = lambda path: [pr]
+        with patch.dict(os.environ, {"AUTOMATION_EVENT_PAYLOAD": ""}):
+            run.run()
+        run.dispatcher.deliver.assert_not_called()
+
     def test_scan_reviews_an_unrequested_fork_head_without_running_it(self):
         pr = pull_request("someone/repo")
         for directory in REVIEWER_DIRS:

@@ -33,6 +33,14 @@
       "type": "cron",
       "schedule": "0 12 * * 5",
       "timezone": "UTC"
+    },
+    "outcomes": {
+      "stream_name": "friday-issue-closure-review",
+      "keys": {
+        "closure_recommendations_posted": {
+          "type": "number"
+        }
+      }
     }
   }
 }

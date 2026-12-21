@@ -99,6 +99,10 @@
         "source_commit": {
           "type": "string",
           "default": "f41c2faa9e6336a3eabac3d3147ec7356c3b0578"
+        },
+        "handle_reviewer_requests": {
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -106,6 +110,14 @@
       "type": "cron",
       "schedule": "0 * * * *",
       "timezone": "UTC"
+    },
+    "outcomes": {
+      "stream_name": "github-pr-reviewer",
+      "keys": {
+        "scheduled_reviews_dispatched": {
+          "type": "number"
+        }
+      }
     }
   }
 }

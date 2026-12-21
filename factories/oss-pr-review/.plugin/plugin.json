@@ -1,0 +1,312 @@
+{
+  "name": "OpenHands OSS PR Review",
+  "version": "1.0.0",
+  "description": "Review pull requests and keep the OpenHands OSS issue backlog moving.",
+  "factory": {
+    "schema_version": "openhands.factory.plugin.v1",
+    "inputs_schema": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "automations": [
+      {
+        "id": "github-pr-reviewer-events",
+        "plugin": {
+          "repo_path": "plugins/github-pr-reviewer-events"
+        },
+        "config_template": {
+          "repos": [
+            "OpenHands/OpenHands",
+            "OpenHands/software-agent-sdk",
+            "OpenHands/automation",
+            "OpenHands/extensions"
+          ]
+        },
+        "trigger": {
+          "type": "event",
+          "source": "github-events",
+          "on": "*",
+          "filter": "contains(['OpenHands/OpenHands', 'OpenHands/software-agent-sdk', 'OpenHands/automation', 'OpenHands/extensions'], repository.full_name) && contains(keys(@), 'pull_request') && ((action == 'review_requested' && requested_reviewer.login == 'all-hands-bot') || (action == 'submitted' && contains(keys(@), 'review') && review.user.login == 'all-hands-bot'))",
+          "destination": "dispatch_run",
+          "subject_key_expr": null,
+          "turn_text_expr": null,
+          "wake_agent": true
+        }
+      },
+      {
+        "id": "github-pr-reviewer",
+        "plugin": {
+          "repo_path": "plugins/github-pr-reviewer"
+        },
+        "config_template": {
+          "repos": [
+            "OpenHands/OpenHands",
+            "OpenHands/software-agent-sdk",
+            "OpenHands/automation",
+            "OpenHands/extensions"
+          ],
+          "handle_reviewer_requests": false
+        }
+      },
+      {
+        "id": "issue-triage",
+        "plugin": {
+          "repo_path": "plugins/issue-triage"
+        },
+        "config_template": {
+          "repos": [
+            "OpenHands/OpenHands",
+            "OpenHands/software-agent-sdk",
+            "OpenHands/automation",
+            "OpenHands/extensions",
+            "OpenHands/enterprise"
+          ]
+        },
+        "trigger": {
+          "type": "event",
+          "source": "github-events",
+          "on": "*",
+          "filter": "contains(['OpenHands/OpenHands', 'OpenHands/software-agent-sdk', 'OpenHands/automation', 'OpenHands/extensions', 'OpenHands/enterprise'], repository.full_name) && contains(keys(@), 'issue') && !contains(keys(@), 'comment') && (contains(['opened','reopened'], action) || (action == 'unlabeled' && label.name == 'ready-for-dev' && sender.login != 'github-actions[bot]'))",
+          "destination": "dispatch_run",
+          "wake_agent": true
+        }
+      },
+      {
+        "id": "high-priority-issue-notification",
+        "plugin": {
+          "repo_path": "plugins/high-priority-issue-notification"
+        }
+      },
+      {
+        "id": "stale-issue-nudge",
+        "plugin": {
+          "repo_path": "plugins/stale-issue-nudge"
+        }
+      },
+      {
+        "id": "friday-issue-closure-review",
+        "plugin": {
+          "repo_path": "plugins/friday-issue-closure-review"
+        }
+      },
+      {
+        "id": "github-issue-resolver",
+        "plugin": {
+          "repo_path": "plugins/github-issue-resolver"
+        },
+        "config_template": {
+          "repos": [
+            "OpenHands/OpenHands",
+            "OpenHands/software-agent-sdk",
+            "OpenHands/automation",
+            "OpenHands/extensions",
+            "OpenHands/enterprise"
+          ]
+        },
+        "trigger": {
+          "type": "event",
+          "source": "github-events",
+          "on": "*",
+          "filter": "contains(['OpenHands/OpenHands', 'OpenHands/software-agent-sdk', 'OpenHands/automation', 'OpenHands/extensions', 'OpenHands/enterprise'], repository.full_name) && ((action == 'assigned' && contains(keys(@), 'issue') && assignee.login == 'all-hands-bot') || starts_with(ref || '', 'refs/heads/openhands/issue-'))",
+          "destination": "dispatch_run",
+          "subject_key_expr": null,
+          "turn_text_expr": null,
+          "wake_agent": true
+        }
+      }
+    ],
+    "metrics": {
+      "cards": [
+        {
+          "id": "bot-reviews-submitted",
+          "type": "metric",
+          "title": "Bot reviews submitted",
+          "description": "GitHub reviews submitted by all-hands-bot in the reviewer repositories, deduplicated by review ID. Includes both review paths.",
+          "query": {
+            "key": "bot_reviews_submitted",
+            "stream_name": "github-pr-reviewer-events",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "requested-reviews-dispatched",
+          "type": "metric",
+          "title": "Requested reviews dispatched",
+          "description": "Review work dispatched from GitHub reviewer requests, not reviews posted.",
+          "query": {
+            "key": "requested_reviews_dispatched",
+            "stream_name": "github-pr-reviewer-events",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "scheduled-reviews-dispatched",
+          "type": "metric",
+          "title": "Scheduled reviews dispatched",
+          "description": "Review work dispatched by the hourly scan, not reviews posted.",
+          "query": {
+            "key": "scheduled_reviews_dispatched",
+            "stream_name": "github-pr-reviewer",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "issue-triage-dispatched",
+          "type": "metric",
+          "title": "Issues sent to triage",
+          "description": "Issue revisions sent to a triage agent, excluding duplicate and in-progress deliveries.",
+          "query": {
+            "key": "issue_triage_dispatched",
+            "stream_name": "issue-triage",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "priority-notifications-sent",
+          "type": "metric",
+          "title": "Priority digests sent",
+          "description": "Slack digests the agent reported were accepted by Slack, including empty digests.",
+          "query": {
+            "key": "priority_notifications_sent",
+            "stream_name": "high-priority-issue-notification",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "stale-issues-nudged",
+          "type": "metric",
+          "title": "Stale issue nudges posted",
+          "description": "GitHub comments posted to nudge inactive issues.",
+          "query": {
+            "key": "stale_issues_nudged",
+            "stream_name": "stale-issue-nudge",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "stale-issues-closed",
+          "type": "metric",
+          "title": "Stale issues auto-closed",
+          "description": "Inactive issues closed when auto-close is enabled.",
+          "query": {
+            "key": "stale_issues_closed",
+            "stream_name": "stale-issue-nudge",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "closure-recommendations-posted",
+          "type": "metric",
+          "title": "Closure recommendations posted",
+          "description": "GitHub comments the Friday agent reported posting; recommendations only, not closures.",
+          "query": {
+            "key": "closure_recommendations_posted",
+            "stream_name": "friday-issue-closure-review",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        },
+        {
+          "id": "issue-resolution-prs-opened",
+          "type": "metric",
+          "title": "Issue resolution PRs opened",
+          "description": "PRs opened by the issue resolver after it verified that the pushed branch was ahead of the base.",
+          "query": {
+            "key": "issue_resolution_prs_opened",
+            "stream_name": "github-issue-resolver",
+            "operation": "sum"
+          },
+          "display": {
+            "format": "number",
+            "precision": 0
+          },
+          "default_view": {
+            "window": "30d",
+            "group_by": "day",
+            "chart": "sparkline",
+            "headline": "window_total"
+          }
+        }
+      ]
+    }
+  }
+}
