@@ -1,0 +1,40 @@
+agent_profile_id: null
+description: Poll GitHub for merge throughput, review outcomes, and the current review
+  queue.
+enabled: true
+entrypoint: cd "$AUTOMATION_PLUGIN_ROOT/scripts" && python3 main.py
+keep_alive: null
+model: null
+name: github-pr-metrics
+observability_associations: null
+outcome_parsers: null
+outcome_stream_name: github-pr-metrics
+plugin_spec:
+  config:
+    github_token_secret: GITHUB_TOKEN
+    repos:
+    - OpenHands/OpenHands
+    - OpenHands/software-agent-sdk
+    - OpenHands/automation
+    - OpenHands/extensions
+    resolver_author: all-hands-bot
+    review_bot: all-hands-bot
+  plugin:
+    ref: 50c7cf122203512ff4182463dfa69b6795956be7
+    repo_path: plugins/github-pr-metrics
+    source: github:OpenHands/oss-agent-canvas
+  required_plugins: []
+preset_metadata:
+  factory_spec: true
+  preset_type: plugin_spec
+prompt: null
+setup_script_path: null
+state: ACTIVE
+tarball_source:
+  type: external
+  url: plugin-spec://runtime
+timeout: 600
+trigger:
+  schedule: 15 * * * *
+  timezone: UTC
+  type: cron

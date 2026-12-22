@@ -1,0 +1,31 @@
+agent_profile_id: null
+description: Executable automation plugin for High priority issue notification.
+enabled: true
+entrypoint: cd "$AUTOMATION_PLUGIN_ROOT/scripts" && env .venv/bin/python main.py
+keep_alive: null
+model: null
+name: high-priority-issue-notification
+observability_associations: null
+outcome_parsers: null
+outcome_stream_name: high-priority-issue-notification
+plugin_spec:
+  config: {}
+  plugin:
+    ref: 50c7cf122203512ff4182463dfa69b6795956be7
+    repo_path: plugins/high-priority-issue-notification
+    source: github:OpenHands/oss-agent-canvas
+  required_plugins: []
+preset_metadata:
+  factory_spec: true
+  preset_type: plugin_spec
+prompt: null
+setup_script_path: scripts/setup.sh
+state: ACTIVE
+tarball_source:
+  type: external
+  url: plugin-spec://runtime
+timeout: 600
+trigger:
+  schedule: 0 6 * * 1-5
+  timezone: America/New_York
+  type: cron

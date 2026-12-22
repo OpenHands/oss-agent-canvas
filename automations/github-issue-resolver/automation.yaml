@@ -1,0 +1,46 @@
+agent_profile_id: null
+description: 'Executable automation plugin for GitHub Issue Resolver (multi-repo):
+  extensions, OpenHands, software-agent-sdk, automation, enterprise.'
+enabled: true
+entrypoint: cd "$AUTOMATION_PLUGIN_ROOT/scripts" && python3 main.py
+keep_alive: null
+model: null
+name: github-issue-resolver
+observability_associations: null
+outcome_parsers: null
+outcome_stream_name: github-issue-resolver
+plugin_spec:
+  config:
+    repos:
+    - OpenHands/OpenHands
+    - OpenHands/software-agent-sdk
+    - OpenHands/automation
+    - OpenHands/extensions
+    - OpenHands/enterprise
+  plugin:
+    ref: 50c7cf122203512ff4182463dfa69b6795956be7
+    repo_path: plugins/github-issue-resolver
+    source: github:OpenHands/oss-agent-canvas
+  required_plugins: []
+preset_metadata:
+  factory_spec: true
+  preset_type: plugin_spec
+prompt: null
+setup_script_path: null
+state: ACTIVE
+tarball_source:
+  type: external
+  url: plugin-spec://runtime
+timeout: 600
+trigger:
+  destination: dispatch_run
+  filter: contains(['OpenHands/OpenHands', 'OpenHands/software-agent-sdk', 'OpenHands/automation',
+    'OpenHands/extensions', 'OpenHands/enterprise'], repository.full_name) && ((action
+    == 'assigned' && contains(keys(@), 'issue') && assignee.login == 'all-hands-bot')
+    || starts_with(ref || '', 'refs/heads/openhands/issue-'))
+  'on': '*'
+  source: github-events
+  subject_key_expr: null
+  turn_text_expr: null
+  type: event
+  wake_agent: true

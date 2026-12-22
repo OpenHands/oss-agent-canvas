@@ -1,0 +1,49 @@
+agent_profile_id: 514715b0-9015-4585-86ba-e98b997bbd3d
+description: 'Triage new and reopened GitHub issues: resolve scope from repo evidence,
+  apply priority and ready-for-dev labels, and write the managed acceptance-criteria
+  section.'
+enabled: true
+entrypoint: cd "$AUTOMATION_PLUGIN_ROOT/scripts" && python3 worker.py
+keep_alive: null
+model: null
+name: issue-triage
+observability_associations: null
+outcome_parsers: null
+outcome_stream_name: issue-triage
+plugin_spec:
+  config:
+    github_token_secret: GITHUB_TOKEN_ISSUE_TRIAGE
+    repos:
+    - OpenHands/OpenHands
+    - OpenHands/software-agent-sdk
+    - OpenHands/automation
+    - OpenHands/extensions
+    - OpenHands/enterprise
+  plugin:
+    ref: 50c7cf122203512ff4182463dfa69b6795956be7
+    repo_path: plugins/issue-triage
+    source: github:OpenHands/oss-agent-canvas
+  required_plugins: []
+preset_metadata:
+  factory_spec: true
+  preset_type: plugin_spec
+prompt: null
+setup_script_path: null
+state: ACTIVE
+tarball_source:
+  type: external
+  url: plugin-spec://runtime
+timeout: 600
+trigger:
+  destination: dispatch_run
+  filter: contains(['OpenHands/OpenHands', 'OpenHands/software-agent-sdk', 'OpenHands/automation',
+    'OpenHands/extensions', 'OpenHands/enterprise'], repository.full_name) && contains(keys(@),
+    'issue') && !contains(keys(@), 'comment') && (contains(['opened','reopened'],
+    action) || (action == 'unlabeled' && label.name == 'ready-for-dev' && sender.login
+    != 'github-actions[bot]'))
+  'on': '*'
+  source: github-events
+  subject_key_expr: null
+  turn_text_expr: null
+  type: event
+  wake_agent: true
