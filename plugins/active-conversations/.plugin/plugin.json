@@ -1,0 +1,29 @@
+{
+  "name": "active-conversations",
+  "version": "1.0.0",
+  "description": "Show currently running conversations launched by the OSS factory workers.",
+  "automation": {
+    "schema_version": "openhands.automation.plugin.v1",
+    "entrypoint": {"runner": "script", "working_dir": "scripts", "command": "python3 main.py"},
+    "suggested_trigger": {"type": "cron", "schedule": "* * * * *", "timezone": "UTC"},
+    "outcomes": {
+      "stream_name": "active-conversations",
+      "keys": {
+        "active_conversation_count": {"type": "number", "kind": "level"},
+        "active_conversations": {
+          "type": "json",
+          "shape": "table.v1",
+          "columns": [
+            {"name": "repository", "title": "Repo", "type": "string"},
+            {"name": "issue", "title": "Issue", "type": "string"},
+            {"name": "pr", "title": "PR", "type": "string"},
+            {"name": "title", "title": "Title", "type": "string"},
+            {"name": "conversation", "title": "Conversation", "type": "string"},
+            {"name": "worker", "title": "Worker", "type": "string"},
+            {"name": "activated", "title": "Activated (UTC)", "type": "datetime"}
+          ]
+        }
+      }
+    }
+  }
+}

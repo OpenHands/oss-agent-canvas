@@ -66,7 +66,7 @@ from pathlib import Path
 
 from openhands.sdk.automation import automation_conversation_kwargs
 
-from factory_outcomes import report_count
+from factory_outcomes import report_activation, report_count
 
 # ── Multi-repo configuration ──────────────────────────────────────────────────
 
@@ -800,6 +800,7 @@ def _process_new_assignment(read_token: str, write_token: str, repo: str, base_b
     _update_active(resolution_key, status="active", conversation_id=conv_id,
                     workspace_dir=str(workspace_dir), branch=branch_name, last_activity=time.time())
     _mark_seen(resolution_key)
+    report_activation(conv_id, repository=repo, issue_number=number, title=issue.get("title"))
     try:
         openhands_url = _cfg("openhands_url", OPENHANDS_URL_DEFAULT)
         try:

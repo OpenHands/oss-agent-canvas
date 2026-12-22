@@ -114,6 +114,9 @@
     "outcomes": {
       "stream_name": "github-pr-reviewer",
       "keys": {
+        "conversation_activated": {
+          "type": "json"
+        },
         "scheduled_reviews_dispatched": {
           "type": "number"
         }

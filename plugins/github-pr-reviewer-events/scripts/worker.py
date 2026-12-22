@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import main as workflow
 from agent_conversation import AgentConversationDispatcher
-from factory_outcomes import report_count
+from factory_outcomes import report_activation, report_count
 from github_client import GitHubRepository, run_repositories
 from maintainer_handoff import (
     HandoffConfigurationError,
@@ -1195,6 +1195,10 @@ class PullRequestReviewer(GitHubRepository):
             flush=True,
         )
         if result["disposition"] in {"created", "resumed", "retried"}:
+            report_activation(
+                result["conversation_id"], repository=self.repository,
+                pr_number=pr["number"], title=pr.get("title"),
+            )
             report_count("requested_reviews_dispatched")
         return result
 

@@ -74,7 +74,7 @@ import os
 import sys
 import time
 
-from factory_outcomes import add_count_instruction, report_agent_count
+from factory_outcomes import add_count_instruction, report_activation, report_agent_count
 
 # Detect execution mode based on AGENT_SERVER_URL presence
 agent_server_url = os.environ.get("AGENT_SERVER_URL", "").rstrip("/")
@@ -135,6 +135,7 @@ print(f"  AUTOMATION_RUN_ID: {os.environ.get('AUTOMATION_RUN_ID') or 'NONE'}")
 
 # SDK imports (before workspace context so import errors are caught)
 from openhands.sdk import Conversation, RemoteConversation
+from openhands.sdk.event import ConversationStateUpdateEvent
 
 try:
     from openhands.sdk.mcp.config import coerce_mcp_config as _coerce_mcp_config
@@ -348,10 +349,21 @@ This automation was triggered by a webhook event:
     print("\n=== CONVERSATION ===")
     received_events: list = []
     last_event_time = {"ts": time.time()}
+    activation = {"id": None, "reported": False}
 
     def event_callback(event) -> None:
         received_events.append(event)
         last_event_time["ts"] = time.time()
+        if (activation["id"] and not activation["reported"]
+                and isinstance(event, ConversationStateUpdateEvent)):
+            status = event.value if event.key == "execution_status" else (
+                event.value.get("execution_status") if event.key == "full_state" else None
+            )
+            if status == "running":
+                # The blocking SDK run stays unchanged; report its first running state.
+                activation["reported"] = report_activation(
+                    activation["id"], title='Friday issue closure review'
+                )
 
     conversation_kwargs = {
         "agent": agent,
@@ -363,6 +375,7 @@ This automation was triggered by a webhook event:
         conversation_kwargs["user_id"] = automation_user_id
     conversation = Conversation(**conversation_kwargs)
     assert isinstance(conversation, RemoteConversation)
+    activation["id"] = conversation.id
     print(f"  conversation created: {type(conversation).__name__}")
 
     # Inject secrets into the conversation (auto-exported as env vars in bash)

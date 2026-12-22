@@ -37,6 +37,9 @@
     "outcomes": {
       "stream_name": "friday-issue-closure-review",
       "keys": {
+        "conversation_activated": {
+          "type": "json"
+        },
         "closure_recommendations_posted": {
           "type": "number"
         }

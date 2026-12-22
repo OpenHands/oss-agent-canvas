@@ -8,4 +8,4 @@ The hourly GitHub poller tracks merges, delivery and review times, bot coverage 
 
 Dispatch cards count work handed to agents; **Bot reviews submitted** counts actual GitHub review events. Slack digests and Friday recommendations are agent-reported. Only the poller backfills historical activity.
 
-Before installing, set up the `github-events` webhook source, `factory-reviewer` and `factory-triage` profiles, and the GitHub and Slack secrets used by the member plugins. The poller needs GitHub pull request and issue read access. Installation activates eight new automations. Coordinate with the owners of existing instances to avoid duplicate activity.
+Before installing, set up the `github-events` webhook source, `factory-reviewer` and `factory-triage` profiles, and the GitHub and Slack secrets used by the member plugins. The poller needs GitHub pull request and issue read access. Installation activates nine new automations. Coordinate with the owners of existing instances to avoid duplicate activity.

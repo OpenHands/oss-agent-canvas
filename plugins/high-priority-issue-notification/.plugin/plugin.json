@@ -37,6 +37,9 @@
     "outcomes": {
       "stream_name": "high-priority-issue-notification",
       "keys": {
+        "conversation_activated": {
+          "type": "json"
+        },
         "priority_notifications_sent": {
           "type": "number"
         }

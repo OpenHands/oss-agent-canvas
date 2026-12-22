@@ -51,6 +51,9 @@
     "outcomes": {
       "stream_name": "github-issue-resolver",
       "keys": {
+        "conversation_activated": {
+          "type": "json"
+        },
         "issue_resolution_prs_opened": {
           "type": "number"
         }

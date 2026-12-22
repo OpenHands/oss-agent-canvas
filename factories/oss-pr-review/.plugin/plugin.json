@@ -125,10 +125,26 @@
             "OpenHands/extensions"
           ]
         }
+      },
+      {
+        "id": "active-conversations",
+        "plugin": {"repo_path": "plugins/active-conversations"}
       }
     ],
     "metrics": {
       "cards": [
+        {
+          "id": "active-conversations",
+          "type": "table",
+          "title": "Active conversations",
+          "description": "The 20 most recently activated conversations currently running for this factory. The headline counts all running conversations.",
+          "query": {
+            "key": "active_conversations",
+            "stream_name": "active-conversations",
+            "headline_key": "active_conversation_count"
+          },
+          "default_view": {"size": "full", "max_rows": 20}
+        },
         {
           "id": "prs-merged",
           "type": "metric",

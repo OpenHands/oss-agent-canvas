@@ -83,6 +83,9 @@
     "outcomes": {
       "stream_name": "issue-triage",
       "keys": {
+        "conversation_activated": {
+          "type": "json"
+        },
         "issue_triage_dispatched": {
           "type": "number"
         }
