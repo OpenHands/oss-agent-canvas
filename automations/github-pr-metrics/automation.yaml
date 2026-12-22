@@ -20,7 +20,7 @@ plugin_spec:
     resolver_author: all-hands-bot
     review_bot: all-hands-bot
   plugin:
-    ref: 50c7cf122203512ff4182463dfa69b6795956be7
+    ref: 49d030e8ff624527aca0923a5b50d5d08a2d2052
     repo_path: plugins/github-pr-metrics
     source: github:OpenHands/oss-agent-canvas
   required_plugins: []

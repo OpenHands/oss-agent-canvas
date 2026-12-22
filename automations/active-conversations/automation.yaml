@@ -1,0 +1,31 @@
+agent_profile_id: null
+description: Show currently running conversations launched by the OSS factory workers.
+enabled: true
+entrypoint: cd "$AUTOMATION_PLUGIN_ROOT/scripts" && python3 main.py
+keep_alive: null
+model: null
+name: active-conversations
+observability_associations: null
+outcome_parsers: null
+outcome_stream_name: active-conversations
+plugin_spec:
+  config: {}
+  plugin:
+    ref: 49d030e8ff624527aca0923a5b50d5d08a2d2052
+    repo_path: plugins/active-conversations
+    source: github:OpenHands/oss-agent-canvas
+  required_plugins: []
+preset_metadata:
+  factory_spec: true
+  preset_type: plugin_spec
+prompt: null
+setup_script_path: null
+state: ACTIVE
+tarball_source:
+  type: external
+  url: plugin-spec://runtime
+timeout: 600
+trigger:
+  schedule: '* * * * *'
+  timezone: UTC
+  type: cron
