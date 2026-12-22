@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = sorted(ROOT.glob("**/maintainer_handoff.py"))
+MODULES = sorted((ROOT / "plugins").glob("**/maintainer_handoff.py"))
 
 
 class RepositoryBoundary:

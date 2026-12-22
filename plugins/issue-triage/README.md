@@ -1,10 +1,7 @@
 # Issue Triage Automation Plugin
 
-Plugin-backed automation for triaging OpenHands GitHub issues. It is the
-plugin-package form of the `issue-triage-multi-repo-openhands-software-agent-sdk`
-automation: the same worker, the same agent profile, and the same trigger, but
-the automation metadata lives in the plugin manifest instead of in a
-`automation.yaml` + uploaded tarball pair.
+Plugin-backed automation for triaging OpenHands GitHub issues. The plugin
+manifest declares the worker entrypoint, agent profile, and trigger.
 
 ## Layout
 
@@ -84,10 +81,3 @@ AUTOMATION_PLUGIN_ROOT=plugins/issue-triage python3 scripts/worker.py
 
 Without `AUTOMATION_CONFIG_PATH` the worker falls back to the manifest defaults.
 It still needs `AGENT_SERVER_URL` and `SESSION_API_KEY` to reach an agent server.
-
-## Relationship to the existing automation
-
-`automations/issue-triage-multi-repo-openhands-software-agent-sdk/` remains the
-live, git-synced automation. This plugin package is the same behaviour expressed
-as a plugin spec; it is not wired into that sync path, which only manages
-`automations/`.
