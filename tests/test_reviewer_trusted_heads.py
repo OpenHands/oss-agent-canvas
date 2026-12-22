@@ -15,7 +15,7 @@ from test_automation_reliability import load_function
 
 ROOT = Path(__file__).resolve().parents[1]
 REVIEWER_DIRS = sorted(
-    path.parent for path in ROOT.glob("**/worker.py") if "github-pr-reviewer" in str(path)
+    path.parent for path in (ROOT / "plugins").glob("github-pr-reviewer*/scripts/worker.py")
 )
 SCRIPT_MODULES = ("main", "worker", "github_client", "maintainer_handoff", "agent_conversation")
 
@@ -63,7 +63,10 @@ def pull_request(head_repo, labels=()):
 
 class TrustedHeadTests(unittest.TestCase):
     def test_every_reviewer_copy_is_covered(self):
-        self.assertEqual(len(REVIEWER_DIRS), 5)
+        self.assertEqual(
+            {directory.parent.name for directory in REVIEWER_DIRS},
+            {"github-pr-reviewer", "github-pr-reviewer-canary", "github-pr-reviewer-events"},
+        )
 
     def test_fork_head_is_untrusted_without_reading_permissions(self):
         for directory in REVIEWER_DIRS:

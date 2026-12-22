@@ -568,31 +568,6 @@ class ConfigTests(unittest.TestCase):
         for key in ("release_branches", "release_files", "release_checks", "release_dry_run"):
             self.assertIn(key, declared)
 
-    def test_the_pin_bump_deployment_lists_the_files_of_every_release_it_merges(self):
-        (config,) = ROOT.glob("automations/fix-failing-version-bump-bump-pins-*/tarball/config.json")
-        module = load_module(config.with_name("main.py"))
-        self.assertTrue(module.RELEASE_BRANCHES)
-        self.assertTrue(module.RELEASE_DRY_RUN)
-        polled = [entry["repo"] for entry in module.REPOS]
-        for repo in module.RELEASE_BRANCHES:
-            self.assertIn(repo, polled)
-            self.assertTrue(module.RELEASE_FILES.get(repo), repo)
-
-    def test_a_canvas_release_is_gated_on_its_end_to_end_checks(self):
-        # Canvas requires one check on its default branch, and the end-to-end
-        # checks can be red while that one is green.
-        (config,) = ROOT.glob("automations/fix-failing-version-bump-bump-pins-*/tarball/config.json")
-        module = load_module(config.with_name("main.py"))
-        self.assertIn("OpenHands/OpenHands", module.RELEASE_BRANCHES)
-        gate = module.RELEASE_CHECKS["OpenHands/OpenHands"]
-        self.assertIn("mock-llm-e2e", gate)
-        self.assertIn("windows-install-e2e", gate)
-
-    def test_the_dependabot_deployment_merges_no_release(self):
-        (config,) = ROOT.glob("automations/fix-failing-version-bump-dependabot-*/tarball/config.json")
-        module = load_module(config.with_name("main.py"))
-        self.assertEqual(module.RELEASE_BRANCHES, {})
-
 
 if __name__ == "__main__":
     unittest.main()

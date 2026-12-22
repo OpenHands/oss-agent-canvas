@@ -6,11 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The deployed automation tarball and the plugin scripts carry the same file;
-# every test runs against both so the mirror cannot silently drift.
-MODULES = sorted(
-    ROOT.glob("automations/fix-failing-version-bump-*/tarball/main.py")
-) + sorted(ROOT.glob("plugins/fix-failing-version-bump/scripts/main.py"))
+MODULES = (ROOT / "plugins/fix-failing-version-bump/scripts/main.py",)
 
 
 def load_module(path):
@@ -141,8 +137,7 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(module.MINIMAL_FIX_MAX_CHANGED_LINES, 42)
 
     def test_ignores_removed_max_merges_key(self):
-        # The merge cap was removed, but a configuration written while it
-        # existed (like the deployed automation's) must still load.
+        # Previously saved configs may still include the removed key.
         for path in MODULES:
             with self.subTest(module=str(path.relative_to(ROOT))):
                 self.write_config({"auto_merge_dependabot": True, "max_merges_per_run": 3})
@@ -151,10 +146,6 @@ class ConfigTests(unittest.TestCase):
                 self.assertFalse(hasattr(module, "MAX_MERGES_PER_RUN"))
 
     def test_defaults_stay_conservative(self):
-        # Loaded from a directory holding no config.json, so the defaults are
-        # what is being asserted. The deployed tarball ships an enabling
-        # config.json beside its copy of the script, which would otherwise
-        # shadow the defaults this test is about.
         clean = Path(__import__("tempfile").mkdtemp())
         for path in MODULES:
             with self.subTest(module=str(path.relative_to(ROOT))):
@@ -238,44 +229,7 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(module.HOLD_LABEL, "do not merge")
 
 
-class DeployedAutomationConfigTests(unittest.TestCase):
-    def test_deployed_automation_ships_enabled_config(self):
-        configs = list(
-            ROOT.glob("automations/fix-failing-version-bump-dependabot-*/tarball/config.json")
-        )
-        self.assertEqual(len(configs), 1)
-        payload = json.loads(configs[0].read_text())
-        self.assertTrue(payload["auto_merge_dependabot"])
-        self.assertTrue(payload["maintainers"])
-        # No per-run merge cap: every mergeable PR is merged in one poll.
-        self.assertNotIn("max_merges_per_run", payload)
-        # The dependabot deployment keeps doing dependabot only.
-        module = load_module(configs[0].with_name("main.py"))
-        self.assertTrue(module.HANDLE_DEPENDABOT)
-        self.assertEqual(module.PIN_BUMP_BRANCH, "")
-
-    def test_pin_bump_deployment_does_pin_bumps_only(self):
-        configs = list(
-            ROOT.glob("automations/fix-failing-version-bump-bump-pins-*/tarball/config.json")
-        )
-        self.assertEqual(len(configs), 1)
-        payload = json.loads(configs[0].read_text())
-        self.assertNotIn("max_merges_per_run", payload)
-        module = load_module(configs[0].with_name("main.py"))
-        self.assertFalse(module.HANDLE_DEPENDABOT)
-        self.assertEqual(module.PIN_BUMP_BRANCH, "bump-pins")
-        self.assertTrue(module.MAINTAINERS)
-        # Every repository it polls says which files a bump may change.
-        for entry in module.REPOS:
-            self.assertTrue(module.PIN_BUMP_FILES.get(entry["repo"]), entry["repo"])
-
-    def test_deployed_tarball_and_plugin_scripts_match(self):
-        deployed = sorted(ROOT.glob("automations/fix-failing-version-bump-*/tarball/main.py"))
-        plugin = next(ROOT.glob("plugins/fix-failing-version-bump/scripts/main.py"))
-        self.assertEqual(len(deployed), 2)
-        for path in deployed:
-            self.assertEqual(path.read_text(), plugin.read_text(), path)
-
+class PluginSchemaTests(unittest.TestCase):
     def test_plugin_schema_declares_the_pin_bump_keys(self):
         # The schema is closed (additionalProperties: false): a key the script
         # reads but the schema omits could not be set through the plugin host.
@@ -298,7 +252,6 @@ class MergeCapTests(unittest.TestCase):
             with self.subTest(module=str(path.relative_to(ROOT))):
                 module = load_module(path)
                 module.AUTO_MERGE_DEPENDABOT = True
-                # The pin-bump deployment's copy ships with dependabot off.
                 module.HANDLE_DEPENDABOT = True
                 module.PIN_BUMP_BRANCH = ""
                 prs = [

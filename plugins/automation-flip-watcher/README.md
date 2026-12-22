@@ -56,7 +56,8 @@ error (single line, truncated), and links the conversation. Re-alerts within
 
 ## Relationship to the weekly review
 
-`automations/weekly-automation-conversation-health-review/` keeps its mandate
+[The weekly automation health review](../weekly-automation-health-review/)
+keeps its mandate
 (deep Security/Resources/Errors/Skills lens with fingerprint dedupe). The
 watcher is the fast path: it does not cluster errors, measure cost, or audit
 secrets — it answers one question per hour: "is everything still running?"

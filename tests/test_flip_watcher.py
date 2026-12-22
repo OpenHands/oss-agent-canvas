@@ -9,11 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The deployed automation tarball and the plugin scripts carry the same file;
-# every behavioral test runs against both so the mirror cannot silently drift.
-MODULES = sorted(
-    ROOT.glob("automations/automation-flip-watcher-*/tarball/worker.py")
-) + sorted(ROOT.glob("plugins/automation-flip-watcher/scripts/worker.py"))
+WORKER = ROOT / "plugins/automation-flip-watcher/scripts/worker.py"
 
 
 def load_module(path):
@@ -41,9 +37,6 @@ class SlackSpy:
 
 
 class WorkerTestBase(unittest.TestCase):
-    """Shared harness; subclasses set MODULE_INDEX to pick a worker copy."""
-
-    MODULE_INDEX = 0
     AID = "aaaaaaaa-0000-0000-0000-000000000001"
 
     def setUp(self):
@@ -56,7 +49,7 @@ class WorkerTestBase(unittest.TestCase):
             Path(self.tmp.name) / "automation-runs" / "run-1"
         )
         self.addCleanup(self._restore_workspace)
-        self.module = load_module(MODULES[self.MODULE_INDEX])
+        self.module = load_module(WORKER)
         self.module.CONFIG.update(self.module.DEFAULT_CONFIG)
         self.module.CONFIG["db_path"] = str(Path(self.tmp.name) / "automations.db")
         self.module.CONFIG["conversations_dir"] = str(
@@ -698,16 +691,7 @@ class CronEstimateTest(WorkerTestBase):
         self.assertIsNone(self.module.cron_interval_seconds("not a cron"))
 
 
-class MirrorTest(unittest.TestCase):
-    def test_deployed_tarball_matches_plugin_scripts(self):
-        plugin = (
-            ROOT / "plugins/automation-flip-watcher/scripts/worker.py"
-        ).read_bytes()
-        for tarball in ROOT.glob(
-            "automations/automation-flip-watcher-*/tarball/worker.py"
-        ):
-            self.assertEqual(tarball.read_bytes(), plugin, str(tarball))
-
+class PluginManifestTests(unittest.TestCase):
     def test_plugin_manifest_is_valid(self):
         manifest = json.loads(
             (ROOT / "plugins/automation-flip-watcher/.plugin/plugin.json").read_text()
@@ -724,24 +708,3 @@ class MirrorTest(unittest.TestCase):
         schema = manifest["automation"]["config_schema"]
         self.assertIs(schema["additionalProperties"], False)
         self.assertIn("fail_threshold", schema["properties"])
-
-
-# Run every behavioral test against both copies of the worker.
-def load_tests(loader, tests, pattern):
-    suite = unittest.TestSuite()
-    base_classes = [
-        ConfigTest,
-        FlipDetectionTest,
-        SilentFailureTest,
-        StaleTest,
-        ScopeTest,
-        HeartbeatTest,
-        CronEstimateTest,
-    ]
-    for base in base_classes:
-        for index in range(len(MODULES)):
-            name = f"{base.__name__}_copy{index}"
-            variant = type(name, (base,), {"MODULE_INDEX": index})
-            suite.addTests(loader.loadTestsFromTestCase(variant))
-    suite.addTests(loader.loadTestsFromTestCase(MirrorTest))
-    return suite
