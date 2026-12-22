@@ -41,6 +41,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from factory_outcomes import report_count
+
 REPOS = [
     {
         "repo": "OpenHands/extensions",
@@ -306,6 +308,7 @@ def process_repo(token, config, now):
             if real_inactive_days >= CLOSE_INACTIVITY_DAYS:
                 close_issue(token, repository, issue, real_inactive_days)
                 closed += 1
+                report_count("stale_issues_closed")
                 print(f"[{repository}] #{issue['number']}: closed ({real_inactive_days} days of genuine inactivity)")
                 continue
 
@@ -321,6 +324,7 @@ def process_repo(token, config, now):
             )
             days_inactive = (now - parse_timestamp(issue["updated_at"])).days
             nudged += 1
+            report_count("stale_issues_nudged")
             print(f"[{repository}] #{issue['number']}: nudged ({days_inactive} days inactive)")
 
     skipped = len(stale_issues) - (closed + nudged)

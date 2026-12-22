@@ -73,6 +73,8 @@ import json
 import os
 import sys
 import time
+
+from factory_outcomes import add_count_instruction, report_activation, report_agent_count
 import urllib.request
 from datetime import datetime, timezone
 
@@ -135,6 +137,7 @@ print(f"  AUTOMATION_RUN_ID: {os.environ.get('AUTOMATION_RUN_ID') or 'NONE'}")
 
 # SDK imports (before workspace context so import errors are caught)
 from openhands.sdk import Conversation, RemoteConversation
+from openhands.sdk.event import ConversationStateUpdateEvent
 
 try:
     from openhands.sdk.mcp.config import coerce_mcp_config as _coerce_mcp_config
@@ -434,10 +437,21 @@ This automation was triggered by a webhook event:
     print("\n=== CONVERSATION ===")
     received_events: list = []
     last_event_time = {"ts": time.time()}
+    activation = {"id": None, "reported": False}
 
     def event_callback(event) -> None:
         received_events.append(event)
         last_event_time["ts"] = time.time()
+        if (activation["id"] and not activation["reported"]
+                and isinstance(event, ConversationStateUpdateEvent)):
+            status = event.value if event.key == "execution_status" else (
+                event.value.get("execution_status") if event.key == "full_state" else None
+            )
+            if status == "running":
+                # The blocking SDK run stays unchanged; report its first running state.
+                activation["reported"] = report_activation(
+                    activation["id"], title='High priority issue notification'
+                )
 
     conversation_kwargs = {
         "agent": agent,
@@ -449,6 +463,7 @@ This automation was triggered by a webhook event:
         conversation_kwargs["user_id"] = automation_user_id
     conversation = Conversation(**conversation_kwargs)
     assert isinstance(conversation, RemoteConversation)
+    activation["id"] = conversation.id
     print(f"  conversation created: {type(conversation).__name__}")
 
     # Set a descriptive title so automation runs are distinguishable in the
@@ -481,7 +496,10 @@ This automation was triggered by a webhook event:
 
     try:
         print(f"  sending prompt: {USER_PROMPT[:80]}...")
-        conversation.send_message(USER_PROMPT)
+        conversation.send_message(add_count_instruction(
+            USER_PROMPT,
+            "digest messages for which Slack returned `ok: true` (including an empty digest)",
+        ))
         conversation.run()
 
         # Wait for the stream to settle
@@ -491,6 +509,7 @@ This automation was triggered by a webhook event:
         cost = conversation.conversation_stats.get_combined_metrics().accumulated_cost
         print(f"  cost: {cost}")
         print(f"  events received: {len(received_events)}")
+        report_agent_count(workspace.client, conversation.id, "priority_notifications_sent", maximum=2)
     finally:
         conversation.close()
 

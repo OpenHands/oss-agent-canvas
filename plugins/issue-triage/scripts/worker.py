@@ -5,6 +5,7 @@ import json
 import os
 
 from agent_conversation import AgentConversationDispatcher
+from factory_outcomes import report_activation, report_count
 from github_client import GitHubRepository, run_repositories
 
 TRIAGE_BODY_START = "<!-- openhands-ai-triage:start -->"
@@ -196,6 +197,12 @@ class IssueTriage(GitHubRepository):
                 issue, discussion, automated_comments, issues, marker, readiness_check
             ),
         )
+        if result["disposition"] in {"created", "resumed", "retried"}:
+            report_activation(
+                result["conversation_id"], repository=self.repository,
+                issue_number=issue["number"], title=issue.get("title"),
+            )
+            report_count("issue_triage_dispatched")
         print(
             json.dumps(
                 {

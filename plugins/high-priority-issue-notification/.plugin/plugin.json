@@ -33,6 +33,17 @@
       "type": "cron",
       "schedule": "0 6 * * 1-5",
       "timezone": "America/New_York"
+    },
+    "outcomes": {
+      "stream_name": "high-priority-issue-notification",
+      "keys": {
+        "conversation_activated": {
+          "type": "json"
+        },
+        "priority_notifications_sent": {
+          "type": "number"
+        }
+      }
     }
   }
 }

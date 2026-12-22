@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import main as workflow
 from agent_conversation import AgentConversationDispatcher
+from factory_outcomes import report_activation, report_count
 from github_client import GitHubRepository, run_repositories
 from maintainer_handoff import (
     HandoffConfigurationError,
@@ -1008,6 +1009,11 @@ class PullRequestReviewer(GitHubRepository):
                     item["name"] for item in pr.get("labels", [])
                 }
                 requested = self._outstanding_review_request(pr)
+                if (
+                    not event_mode and requested
+                    and not self.config.get("handle_reviewer_requests", True)
+                ):
+                    continue
                 trigger_label = label if (not event_mode and has_label) else None
                 unrequested_candidate = False
                 if event_mode or has_label:
@@ -1187,6 +1193,12 @@ class PullRequestReviewer(GitHubRepository):
             ),
             flush=True,
         )
+        if result["disposition"] in {"created", "resumed", "retried"}:
+            report_activation(
+                result["conversation_id"], repository=self.repository,
+                pr_number=pr["number"], title=pr.get("title"),
+            )
+            report_count("scheduled_reviews_dispatched")
         return result
 
 
