@@ -178,6 +178,14 @@ def create_conversation(initial_message: str, workspace_dir: Path) -> str:
     secrets = _build_secrets_payload()
     if secrets:
         payload["secrets"] = secrets
+    if run_id := os.environ.get("AUTOMATION_RUN_ID"):
+        tags = payload.setdefault("tags", {})
+        tags.update(automationtrigger="automation", automationrunid=run_id)
+        if automation_id := os.environ.get("AUTOMATION_ID"):
+            tags["automationid"] = automation_id
+        if automation_name := os.environ.get("AUTOMATION_NAME"):
+            tags["automationname"] = automation_name[:256]
+
     return _oh_request("POST", "/api/conversations", payload)["id"]
 
 

@@ -186,6 +186,14 @@ def create_conversation(initial_message: str) -> str:
     if isinstance(mcp, dict) and mcp.get("mcpServers"):
         payload["mcp_config"] = mcp
 
+    if run_id := os.environ.get("AUTOMATION_RUN_ID"):
+        tags = payload.setdefault("tags", {})
+        tags.update(automationtrigger="automation", automationrunid=run_id)
+        if automation_id := os.environ.get("AUTOMATION_ID"):
+            tags["automationid"] = automation_id
+        if automation_name := os.environ.get("AUTOMATION_NAME"):
+            tags["automationname"] = automation_name[:256]
+
     return _oh("POST", "/api/conversations", payload)["id"]
 
 

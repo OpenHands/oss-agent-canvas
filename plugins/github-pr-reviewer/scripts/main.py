@@ -685,6 +685,14 @@ def create_conversation(
     mcp_config = _get_mcp_config(agent_url, api_key)
     if mcp_config:
         payload["mcp_config"] = mcp_config
+    if run_id := os.environ.get("AUTOMATION_RUN_ID"):
+        tags = payload.setdefault("tags", {})
+        tags.update(automationtrigger="automation", automationrunid=run_id)
+        if automation_id := os.environ.get("AUTOMATION_ID"):
+            tags["automationid"] = automation_id
+        if automation_name := os.environ.get("AUTOMATION_NAME"):
+            tags["automationname"] = automation_name[:256]
+
     result = _oh_request(agent_url, api_key, "POST", "/api/conversations", payload)
     return result["id"]
 
