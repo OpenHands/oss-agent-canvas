@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How the OpenHands discovery agent turns Laminar findings into GitHub work.">
+  <title>Automation improvement discovery · OpenHands</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f7f7f1;
+      --surface: #fffffa;
+      --ink: #172620;
+      --muted: #465850;
+      --line: #c9d4c6;
+      --green: #245847;
+      --soft-green: #e8f1e4;
+      font: 16px/1.6 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    a { color: var(--green); text-underline-offset: .2em; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+    header, main { width: min(72rem, calc(100% - 3rem)); margin-inline: auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: .75rem 1.5rem;
+      flex-wrap: wrap;
+      padding-block: 1.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+    header strong { letter-spacing: -.025em; }
+    nav { display: flex; gap: .75rem 1.5rem; flex-wrap: wrap; font-size: .9rem; }
+    main { padding-block: clamp(2.5rem, 7vw, 5rem); }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.12; }
+    h1 {
+      max-width: 20ch;
+      font-size: clamp(2.3rem, 7vw, 5.2rem);
+      font-weight: 720;
+      letter-spacing: -.055em;
+    }
+    h2 { font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.035em; }
+    h3 { font-size: 1.45rem; letter-spacing: -.035em; }
+    p { margin-top: .75rem; }
+    .intro { max-width: 58ch; font-size: clamp(1.05rem, 2vw, 1.25rem); color: var(--muted); }
+    section { margin-top: clamp(2.5rem, 6vw, 4rem); scroll-margin-top: 1.5rem; }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 2rem;
+      list-style: none;
+      padding: 0;
+      margin: 1.25rem 0 0;
+    }
+    .stage {
+      position: relative;
+      padding: clamp(1.1rem, 3vw, 1.65rem);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+    }
+    .stage + .stage::before {
+      position: absolute;
+      content: "→";
+      color: var(--green);
+      left: -1.6rem;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 1.25rem;
+    }
+    .stage.discovery { background: var(--soft-green); }
+    .stage .role {
+      margin: 0 0 .5rem;
+      color: var(--green);
+      font-weight: 650;
+      font-size: .85rem;
+    }
+    .stage p, .stage li { color: var(--muted); }
+    .stage ol { margin: .75rem 0 0; padding-left: 1.25rem; }
+    .stage li + li { margin-top: .35rem; }
+    .aside-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2rem;
+      border-block: 1px solid var(--line);
+      padding-block: 1.75rem;
+    }
+    .aside-grid p { max-width: 55ch; color: var(--muted); }
+    details { margin-top: 1rem; padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: .75rem; }
+    summary { cursor: pointer; font-weight: 650; color: var(--green); }
+    details p { max-width: 84ch; }
+    dt { font-weight: 650; }
+    dd { margin: .25rem 0 1rem; max-width: 84ch; }
+    #run h3 { margin-top: 1.5rem; }
+    table { width: 100%; margin-top: 1.25rem; border-collapse: collapse; }
+    th, td { padding: .7rem .75rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    thead th { background: var(--soft-green); }
+    tbody th { width: 24%; font-weight: 650; }
+    code { font: .9em/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+    pre { overflow: auto; margin: .75rem 0 0; padding: .85rem 1rem; border-radius: .5rem; background: var(--soft-green); }
+    pre code { overflow-wrap: normal; }
+    @media (max-width: 52rem) {
+      .pipeline, .aside-grid { grid-template-columns: 1fr; }
+      .stage + .stage::before {
+        content: "↓";
+        left: 50%;
+        top: -1.9rem;
+        transform: translateX(-50%);
+      }
+    }
+    @media (max-width: 28rem) {
+      header, main { width: calc(100% - 2rem); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>OpenHands</strong>
+    <nav aria-label="Page sections">
+      <a href="#pipeline">Pipeline</a>
+      <a href="#implementation">Implementation</a>
+      <a href="#run">Configure and run</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Automation improvement discovery</h1>
+    <p class="intro">An OpenHands agent reviews findings from Laminar and turns supported problems into GitHub issues or useful updates to existing work.</p>
+
+    <section id="pipeline" aria-labelledby="pipeline-title">
+      <h2 id="pipeline-title">How a run works</h2>
+      <ol class="pipeline" role="list">
+        <li class="stage">
+          <p class="role">Source</p>
+          <h3>Laminar Flow-1</h3>
+          <p>The collector returns source health and a bounded snapshot of structured findings for the configured window. The agent checks that selected findings are still current before publishing.</p>
+        </li>
+        <li class="stage discovery">
+          <p class="role">Discovery</p>
+          <h3>OpenHands agent</h3>
+          <ol>
+            <li>Group findings by the underlying failure mechanism.</li>
+            <li>Match each group against existing issues and pull requests.</li>
+            <li>File an issue for each supported problem that needs one.</li>
+          </ol>
+        </li>
+        <li class="stage">
+          <p class="role">Destination</p>
+          <h3>GitHub</h3>
+          <p>The agent files and comments on topics using the repository’s conventions. The report writer reads the agent’s verified publication links and updates the weekly comment.</p>
+        </li>
+      </ol>
+      <p>The separate issue-triage workflow takes over priority, acceptance criteria, and readiness for newly filed topics in repositories where it is enabled.</p>
+    </section>
+
+    <section class="aside-grid" aria-label="Persistence and portability">
+      <div>
+        <h2>One report thread per scope</h2>
+        <p>The report issue links to the latest weekly update and can include an open-work index. Each weekly comment has a coverage table with one row per exact UTC window, followed by issues filed, evidence added, and follow-ups. The writer merges changes into the saved comment and skips identical updates.</p>
+        <p>GitHub holds the durable publication history. Finding IDs on issues and evidence comments help the agent recognize repeat evidence. Raw evidence stays in Laminar, and the discovery workspace is temporary.</p>
+      </div>
+      <div>
+        <h2>Where other integrations fit</h2>
+        <p>The workflow accepts an independent source, planner, and destination. A source supplies a snapshot and freshness checks. One source can combine multiple inputs into that snapshot and route each freshness check to its origin. The planner uses destination-specific instructions to search and publish, then returns verified links. The destination supplies its own credentials, terminal settings, and report writer.</p>
+      </div>
+    </section>
+
+    <section id="implementation" aria-labelledby="implementation-title">
+      <h2 id="implementation-title">Implementation</h2>
+      <p>The <a href="scripts/discovery_workflow.py">workflow entry point</a> accepts a source, planner, and destination independently through <code>run(config, source=…, planner=…, destination=…)</code>. The scheduled run uses the Laminar collector, OpenHands planner, and GitHub destination.</p>
+      <details open>
+        <summary>Component contracts</summary>
+        <dl>
+          <dt><a href="scripts/finding_source.py">Finding source</a></dt>
+          <dd><code>collect()</code> returns the UTC window, Signal attempt counts, source health, total eligible findings, and the bounded batch selected for review. Each finding includes an opaque ID and a short reference. The in-process <code>check_current_findings</code> tool calls <code>current(references)</code> before publication to catch superseded results.</dd>
+          <dt><a href="scripts/agent_runtime.py">Discovery planner</a></dt>
+          <dd>The agent reads the snapshot and the destination’s instructions. Before filing, it searches active and closed work and checks for existing finding markers. It checks freshness, writes through standard <code>gh</code> commands, and reads back the result. The SDK <code>finish</code> tool returns <code>status</code>, <code>filed</code>, and <code>evidence</code>. Each publication includes a verified URL and a short summary. If the agent ends with prose, the workflow gives it one follow-up to return the structured result.</dd>
+          <dt><a href="scripts/github_destination.py">Work destination</a></dt>
+          <dd>The destination owns credentials, terminal settings, publication instructions, and report writing. The GitHub adapter hands the snapshot and verified publication links to the <a href="scripts/github_report.py">weekly report writer</a>.</dd>
+        </dl>
+      </details>
+      <details open>
+        <summary>Weekly updates and recovery</summary>
+        <p>The source, repository, and namespace identify the report issue. The current UTC week identifies its comment. The exact window start and end identify a coverage row. The writer merges that row and any new links into the saved comment, preserving earlier windows, links, and maintainer notes.</p>
+        <p>After an ambiguous edit, the writer re-reads GitHub. If the edit landed, it continues with the saved comment. Otherwise it merges against the latest copy and retries once. An unreadable result is marked <code>partial</code>. If Signal attempts have zero completions, the workflow is <code>blocked</code> before the agent or report writer runs.</p>
+      </details>
+    </section>
+
+    <section id="run" aria-labelledby="run-title">
+      <h2 id="run-title">Configure and run</h2>
+      <p>Install the <a href=".plugin/plugin.json">automation plugin</a> from <code>github:OpenHands/oss-agent-canvas</code> with <code>repo_path</code> set to <code>plugins/weekly-automation-improvement</code>. Use the <code>/api/automation/v1/plugin-spec</code> endpoint and supply <a href="weekly.example.json">your workflow settings as <code>config</code></a>. Canvas validates the settings and provides them to the run through <code>AUTOMATION_CONFIG_PATH</code>. The example starts in preview mode. Set <code>dry_run</code> to <code>false</code> when ready to publish.</p>
+
+      <h3 id="agent-profile">Agent profile</h3>
+      <p>Set <code>agent_profile_id</code> in the Canvas install request to select a saved OpenHands agent profile. The workflow loads its linked model configuration. You can also set <code>triage_agent_profile</code> to the saved profile name in the workflow JSON. The Canvas selection takes precedence. The run limits are configured separately.</p>
+      <pre><code>{
+  "triage_agent_profile": "discovery-agent",
+  "triage_agent": {
+    "max_iterations": 40,
+    "max_run_seconds": 600
+  }
+}</code></pre>
+      <p>For direct model configuration, leave the profile options empty and set <code>triage_model</code> and <code>llm_base_url</code>. Under <code>triage_agent</code> you can also set reasoning <code>effort</code>, <code>max_output_tokens</code>, <code>api_mode</code>, <code>num_retries</code>, and <code>llm_timeout</code>.</p>
+
+      <table aria-label="Workflow configuration options">
+        <thead>
+          <tr><th scope="col">What you can change</th><th scope="col">Where to set it</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Schedule</th>
+            <td>Set the cron schedule and timezone in Canvas or pass <code>trigger</code> in the install request. The suggested schedule is Mondays at 08:00 UTC. You can also run the workflow on demand.</td>
+          </tr>
+          <tr>
+            <th scope="row">Source</th>
+            <td>Choose the Laminar endpoint, project, and Flow-1 Signal with <code>laminar_base_url</code>, <code>project_id</code>, and <code>signal_id</code>. Signal sampling is configured in Laminar.</td>
+          </tr>
+          <tr>
+            <th scope="row">Analysis window</th>
+            <td>Set <code>lookback_days</code> from 1 to 30. The default is seven days, ending ten minutes before the run. Set <code>since</code> and <code>until</code> in JSON or pass <code>--since</code> and <code>--until</code> for an exact UTC window of up to 30 days.</td>
+          </tr>
+          <tr>
+            <th scope="row">Review size</th>
+            <td><code>population_limit</code> sets how many Signal run records a window can contain before collection stops with a budget error. <code>finding_batch_size</code> caps the batch sent to the agent. Defaults are 10,000 and 60, respectively. <code>max_representatives_per_topic</code> or <code>--limit</code> selects one to three examples per topic.</td>
+          </tr>
+          <tr>
+            <th scope="row">Time and spend</th>
+            <td>The workflow subtracts collection time from <code>max_run_seconds</code> to determine how much time remains for the agent. <code>triage_agent.max_run_seconds</code> caps the agent phase, <code>triage_agent.max_iterations</code> caps its iterations per conversation run, and <code>max_inference_cost_usd</code> sets the SDK inference budget.</td>
+          </tr>
+          <tr>
+            <th scope="row">GitHub scope</th>
+            <td><code>repository</code> receives new issues and the report thread. List additional destinations for evidence comments in <code>repositories</code> and additional read-only matching repositories in <code>search_repositories</code>.</td>
+          </tr>
+          <tr>
+            <th scope="row">Weekly report</th>
+            <td><code>summary_namespace</code> selects a separate report thread for the same source and repository. <code>maintain_epic</code> controls the open-work index in the report issue’s description.</td>
+          </tr>
+          <tr>
+            <th scope="row">Preview and QA</th>
+            <td>Use <code>dry_run</code> or <code>--dry-run</code> to preview live findings. Use <code>input</code> or <code>--input</code> for a frozen inventory. For test publication, use a test repository, a token scoped to it, and a dedicated <code>summary_namespace</code>. Set <code>isolated_validation</code> to <code>true</code> to match only work marked for that test scope.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <details>
+        <summary>Setup and credentials</summary>
+        <p><a href="signal.example.json">signal.example.json</a> contains a disabled Flow-1 Signal definition. Set its Flow-1 profile ID, configure sampling, and enable the Signal in Laminar when ready.</p>
+        <p>For a Canvas run, store the Laminar key under <code>laminar_key_secret</code>, which defaults to <code>LMNR_PROJECT_API_KEY</code>. A saved agent profile provides the model credentials. For direct model configuration, use <code>llm_key_secret</code>. The workflow can also read <code>LMNR_PROJECT_API_KEY</code>, <code>LITELLM_API_KEY</code>, and <code>LLM_API_KEY</code> from the environment or an owner-only <code>credentials_file</code>.</p>
+        <p>Supply a fresh GitHub App installation token in <code>GH_TOKEN</code> or via <code>github_token_secret</code>. The live agent can use that token directly, so scope the installation token to the publication repositories and the permissions required to file issues or comment. Use <code>GH_READ_TOKEN</code> or <code>github_read_token_secret</code> for private search-only repositories and authenticated previews.</p>
+        <p>The terminal runs with the automation worker’s filesystem permissions. Its environment excludes the Laminar and model credentials, while filesystem access follows the worker’s runtime isolation.</p>
+      </details>
+
+      <details>
+        <summary>Run the plugin scripts directly</summary>
+        <p>Canvas runs setup automatically and installs the SDK in the run’s own environment. For a direct run from the plugin directory, set <code>AUTOMATION_API_URL</code> to the automation service URL and have <code>uv</code> and <code>gh</code> on your <code>PATH</code>.</p>
+        <pre><code>export AUTOMATION_CONFIG_PATH=/private/config.json
+bash scripts/setup.sh
+bash scripts/run.sh \
+  --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z --dry-run --limit 2
+bash scripts/run.sh --input /private/inventory.json</code></pre>
+        <p>Previews match topics and show proposed drafts. Publication uses live findings so the agent can check freshness. Deferred and declined findings remain eligible while they’re inside the analysis window.</p>
+      </details>
+    </section>
+  </main>
+</body>
+</html>
