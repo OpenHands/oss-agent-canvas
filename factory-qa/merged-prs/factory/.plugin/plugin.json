@@ -24,6 +24,15 @@
           "default_view": {"headline": "window_total", "window": "7d"}
         },
         {
+          "id": "merged-prs-over-time",
+          "type": "metric",
+          "title": "Merged PRs over time",
+          "description": "Merged pull requests per day recorded by the QA fixture.",
+          "query": {"key": "merged_prs", "stream_name": "code-review", "operation": "sum"},
+          "display": {"format": "number", "unit": "PRs"},
+          "default_view": {"chart": "sparkline", "window": "7d", "group_by": "day"}
+        },
+        {
           "id": "reviewed-prs",
           "type": "metric",
           "title": "Reviewed PRs",
